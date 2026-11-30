@@ -13,6 +13,7 @@ import {
 } from "@/lib/pedidos-cache";
 import { DbPlacaRow, toPlacaRow } from "@/lib/placas";
 import { calcularDemandaSemanal, SkuPlacaMap } from "@/lib/demanda";
+import { carregarPrazos } from "@/lib/prazos-despacho";
 import { todaySP } from "@/lib/date";
 
 // Mesma normalização usada em lib/demanda.ts pra chave do mapa (minúsculo,
@@ -118,6 +119,17 @@ export async function GET() {
   `) as { chave: string }[];
   const ignorados = new Set(ignoradosRows.map((r) => r.chave));
 
+  // Prazo de despacho dos pedidos pendentes (2026-11-30) — usado pela fila
+  // de prioridade pra puxar primeiro o produto cujo pedido vence antes.
+  // Best effort: se a ML/Shopee falhar, segue sem prazo (fila continua
+  // funcionando como antes).
+  let prazos = new Map<string, number>();
+  try {
+    prazos = await carregarPrazos(todosOsPedidos);
+  } catch (err) {
+    console.error("[demanda] erro ao carregar prazos de despacho:", err);
+  }
+
   // Base de 30 dias — define o ritmo semanal e a meta de estoque (ver
   // lib/demanda.ts). aProduzir e recomendadoEstoque vêm daqui. Usa
   // todosOsPedidos (ML + Shopee mesclados) pra não subestimar a demanda
@@ -127,7 +139,8 @@ export async function GET() {
     placas,
     skuPlacaMap,
     DIAS_BASE,
-    ignorados
+    ignorados,
+    prazos
   );
 
   // Só pra alimentar o "Vendido no Full (semana)" — reaproveita os
