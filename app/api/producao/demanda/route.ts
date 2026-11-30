@@ -29,6 +29,9 @@ function normalize(s: string): string {
 }
 
 export const dynamic = "force-dynamic";
+// Busca de prazos de despacho (ML/Shopee) pode levar alguns segundos na
+// primeira carga; depois fica em cache na tabela pedido_prazos.
+export const maxDuration = 60;
 
 const DIAS_BASE = 30;
 
