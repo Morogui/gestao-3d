@@ -175,7 +175,11 @@ export async function carregarPrazos(
     return !r || new Date(r.buscado_em).getTime() < limite;
   });
   // Os mais antigos primeiro (são os que vencem antes).
-  faltando.sort((a, b) => a.dateCreated.localeCompare(b.dateCreated));
+  faltando.sort(
+    (a, b) =>
+      new Date(a.dateCreated as unknown as string).getTime() -
+      new Date(b.dateCreated as unknown as string).getTime()
+  );
   const lote = faltando.slice(0, MAX_BUSCAS_POR_CHAMADA);
   diagPrazos.faltando = faltando.length;
   diagPrazos.lote = lote.length;
