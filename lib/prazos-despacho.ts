@@ -25,8 +25,18 @@ import { getValidShopeeAccessToken } from "./shopee-auth";
 import { signAuthenticatedRequest } from "./shopee";
 
 const REFRESH_HORAS = 3;
-const MAX_BUSCAS_POR_CHAMADA = 40;
-const CONCORRENCIA = 8;
+const MAX_BUSCAS_POR_CHAMADA = 60;
+const CONCORRENCIA = 10;
+
+// Diagnostico da ultima execucao (lido pela rota temporaria de debug).
+export const diagPrazos: {
+  pendentes: number;
+  faltando: number;
+  lote: number;
+  novos: number;
+  novosComPrazo: number;
+  erros: string[];
+} = { pendentes: 0, faltando: 0, lote: 0, novos: 0, novosComPrazo: 0, erros: [] };
 
 export function chavePrazo(plataforma: string, id: string | number): string {
   return `${plataforma}:${id}`;
@@ -71,6 +81,22 @@ async function prazoML(
   const ord = await ordResp.json();
   const shippingId = ord?.shipping?.id;
   if (!shippingId) return null;
+  // 1) SLA do envio — é onde a ML informa a data limite real de despacho
+  // (expected_date), inclusive nos envios "buffered"/adiados em que
+  // estimated_handling_limit vem null.
+  const slaResp = await fetch(`${ML_API_BASE}/shipments/${shippingId}/sla`, {
+    headers,
+    cache: "no-store",
+  });
+  if (slaResp.ok) {
+    const sla = await slaResp.json();
+    const d = sla?.expected_date;
+    if (typeof d === "string") {
+      const msSla = Date.parse(d);
+      if (Number.isFinite(msSla)) return new Date(msSla).toISOString();
+    }
+  }
+  // 2) Fallback: campos de limite dentro do próprio envio.
   const shipResp = await fetch(`${ML_API_BASE}/shipments/${shippingId}`, {
     headers,
     cache: "no-store",
@@ -131,6 +157,8 @@ export async function carregarPrazos(
     (o) => pedidoFoiVendido(o) && !statusIndicaDespachado(o.shippingStatus)
   );
   const mapa = new Map<string, number>();
+  diagPrazos.pendentes = pendentes.length;
+  diagPrazos.erros = [];
   if (pendentes.length === 0) return mapa;
 
   await garantirTabela();
@@ -149,6 +177,8 @@ export async function carregarPrazos(
   // Os mais antigos primeiro (são os que vencem antes).
   faltando.sort((a, b) => a.dateCreated.localeCompare(b.dateCreated));
   const lote = faltando.slice(0, MAX_BUSCAS_POR_CHAMADA);
+  diagPrazos.faltando = faltando.length;
+  diagPrazos.lote = lote.length;
 
   const novos = new Map<string, string | null>();
   const ml = lote.filter((o) => o.plataforma === "ml");
@@ -160,6 +190,7 @@ export async function carregarPrazos(
           novos.set(chavePrazo("ml", o.id), await prazoML(String(o.id), auth.accessToken));
         } catch (err) {
           console.error("[prazos] erro ML", o.id, err);
+          if (diagPrazos.erros.length < 3) diagPrazos.erros.push("ML " + String(err).slice(0, 160));
         }
       });
     }
@@ -170,15 +201,23 @@ export async function carregarPrazos(
     for (const [sn, prazo] of r) novos.set(chavePrazo("shopee", sn), prazo);
   }
 
+  diagPrazos.novos = novos.size;
+  diagPrazos.novosComPrazo = [...novos.values()].filter((v) => !!v).length;
+
   for (const [chave, prazo] of novos) {
     const [plataforma, ...resto] = chave.split(":");
     const pedidoId = resto.join(":");
-    await sql`
-      INSERT INTO pedido_prazos (plataforma, pedido_id, prazo, buscado_em)
-      VALUES (${plataforma}, ${pedidoId}, ${prazo}, now())
-      ON CONFLICT (plataforma, pedido_id) DO UPDATE SET
-        prazo = EXCLUDED.prazo, buscado_em = now()
-    `;
+    try {
+      await sql`
+        INSERT INTO pedido_prazos (plataforma, pedido_id, prazo, buscado_em)
+        VALUES (${plataforma}, ${pedidoId}, ${prazo}, now())
+        ON CONFLICT (plataforma, pedido_id) DO UPDATE SET
+          prazo = EXCLUDED.prazo, buscado_em = now()
+      `;
+    } catch (err) {
+      console.error("[prazos] erro ao gravar", chave, err);
+      if (diagPrazos.erros.length < 3) diagPrazos.erros.push("DB " + String(err).slice(0, 160));
+    }
     porChave.set(chave, {
       plataforma,
       pedido_id: pedidoId,
