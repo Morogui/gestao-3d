@@ -63,6 +63,50 @@ function vendeuUltimasDuasSemanas(demanda: DemandaPlacaRow | undefined): boolean
   return Date.now() - new Date(demanda.ultimaVendaEm).getTime() <= DUAS_SEMANAS_MS;
 }
 
+// Prazo de envio (epoch ms) do primeiro pedido pendente que o estoque NÃO
+// cobre — pedido do Guilherme em 2026-11-30: "colocar como prioridade os
+// pedidos que têm envio com data mais próxima". Os pedidos pendentes vêm
+// ordenados do prazo mais próximo pro mais distante (sem prazo por último);
+// o estoque (+ o que já está em produção) vai cobrindo do mais urgente pro
+// menos urgente, então o que sobra descoberto é o prazo que realmente
+// depende de produzir. null = sem pedido descoberto ou plataforma não
+// informou o prazo.
+function prazoDaFalta(
+  demanda: DemandaPlacaRow | undefined,
+  estoque: number
+): number | null {
+  const pend = demanda?.pendentesPorPrazo;
+  if (!pend || pend.length === 0) return null;
+  let restante = Math.max(0, estoque);
+  for (const p of pend) {
+    if (restante >= p.pecas) {
+      restante -= p.pecas;
+      continue;
+    }
+    return p.prazoMs;
+  }
+  return null;
+}
+
+// "02/12" (fuso São Paulo) + se já venceu/vence hoje/amanhã.
+function formatPrazo(ms: number): { texto: string; urgente: boolean } {
+  const dia = (t: number) =>
+    new Date(t).toLocaleDateString("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
+      month: "2-digit",
+    });
+  const chave = (t: number) =>
+    new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  const hoje = chave(Date.now());
+  const amanha = chave(Date.now() + 24 * 60 * 60 * 1000);
+  const alvo = chave(ms);
+  if (alvo < hoje) return { texto: `atrasado (${dia(ms)})`, urgente: true };
+  if (alvo === hoje) return { texto: "envio hoje", urgente: true };
+  if (alvo === amanha) return { texto: "envio amanhã", urgente: true };
+  return { texto: `envio até ${dia(ms)}`, urgente: false };
+}
+
 // Quantas placas carregar de uma vez pra cobrir o horário sem ninguém pra
 // trocar (janela de operação aprendida — ver /api/producao/janela). Sempre
 // ao menos 1 placa.
@@ -106,6 +150,10 @@ interface FilaPrioridadeItem {
   // negativo) — backlog real, prioridade acima de tudo. Ver critério
   // nº-1 em filaPrioridade abaixo.
   faltaDespacho: number;
+  // Prazo de envio (epoch ms) do pedido mais urgente que o estoque não
+  // cobre — critério de ordenação dentro do backlog de despacho (ver
+  // prazoDaFalta). null = sem backlog ou sem prazo informado.
+  prazoFaltaMs: number | null;
   // Peças que faltam produzir pra cobrir os ENVIOS DO FULL planejados e
   // ainda pendentes de confirmação (ver aba Full — "Envios planejados").
   // Pedido do Guilherme em 2026-07-25: "gera uma ordem de produção
@@ -698,6 +746,8 @@ export default function ProducaoPage() {
           (demanda?.pecasPendentesDespacho ?? 0) - estoqueProjetado
         );
         const faltaEnvioFull = enviosFullPorPlaca.get(placa.id) ?? 0;
+        const prazoFaltaMs =
+          faltaDespacho > 0 ? prazoDaFalta(demanda, estoqueProjetado) : null;
         return {
           placa,
           demanda,
@@ -705,6 +755,7 @@ export default function ProducaoPage() {
           estoqueProjetado,
           aProduzirEfetivo,
           faltaDespacho,
+          prazoFaltaMs,
           faltaEnvioFull,
         };
       })
@@ -808,6 +859,18 @@ export default function ProducaoPage() {
     return itens.sort((a, b) => {
       const porEnvioFull = b.faltaEnvioFull - a.faltaEnvioFull;
       if (porEnvioFull !== 0) return porEnvioFull;
+      // 2026-11-30: dentro do backlog de despacho, quem tem o pedido com
+      // prazo de envio mais próximo vem primeiro (sem prazo informado vai
+      // por último entre os com backlog); empate segue pelo critério
+      // antigo (mais peças faltando).
+      const aTemBacklog = a.faltaDespacho > 0;
+      const bTemBacklog = b.faltaDespacho > 0;
+      if (aTemBacklog !== bTemBacklog) return aTemBacklog ? -1 : 1;
+      if (aTemBacklog && bTemBacklog) {
+        const pa = a.prazoFaltaMs ?? Number.POSITIVE_INFINITY;
+        const pb = b.prazoFaltaMs ?? Number.POSITIVE_INFINITY;
+        if (pa !== pb) return pa < pb ? -1 : 1;
+      }
       const porBacklog = b.faltaDespacho - a.faltaDespacho;
       if (porBacklog !== 0) return porBacklog;
       const aVendeu = vendeuUltimasDuasSemanas(a.demanda) ? 0 : 1;
@@ -1624,6 +1687,18 @@ async function corrigirTempo() {
                             title={`Faltam ${item.faltaDespacho} peça(s) pra cobrir pedidos já pagos e ainda não despachados — backlog real, prioridade acima de tudo.`}
                           >
                             faltam {item.faltaDespacho}pç p/ despachar
+                          </span>
+                        )}
+                        {item.faltaDespacho > 0 && item.prazoFaltaMs !== null && (
+                          <span
+                            className={`ml-2 rounded px-1.5 py-0.5 text-xs font-normal ${
+                              formatPrazo(item.prazoFaltaMs).urgente
+                                ? "bg-orange-100 text-orange-700"
+                                : "bg-amber-50 text-amber-700"
+                            }`}
+                            title="Prazo de envio do pedido mais urgente que o estoque atual não cobre — a fila prioriza o prazo mais próximo."
+                          >
+                            {formatPrazo(item.prazoFaltaMs).texto}
                           </span>
                         )}
                         {!vendeuUltimasDuasSemanas(item.demanda) && (
