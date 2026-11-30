@@ -8,8 +8,10 @@ import { getValidMLAccessToken } from "@/lib/ml-auth";
 import { getValidShopeeAccessToken } from "@/lib/shopee-auth";
 import { signAuthenticatedRequest } from "@/lib/shopee";
 import { todaySP } from "@/lib/date";
+import { carregarPrazos, diagPrazos } from "@/lib/prazos-despacho";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 // TEMPORARIA — diagnostico do prazo de despacho. Remover depois.
 export async function GET() {
@@ -91,6 +93,22 @@ export async function GET() {
       out.shopeeOrderId = psp.id;
       out.shopeeResp = j;
     }
+  }
+
+  // Executa a rotina real e devolve o diagnostico dela.
+  try {
+    const t0 = Date.now();
+    const mapa = await carregarPrazos(todos);
+    out.carregarPrazos = {
+      ms: Date.now() - t0,
+      tamanhoMapa: mapa.size,
+      amostra: [...mapa.entries()].slice(0, 4).map(([k, v]) => k.slice(0, 4) + " " + new Date(v).toISOString()),
+      diag: diagPrazos,
+    };
+    const cont2 = (await sql`SELECT count(*)::int AS n, count(prazo)::int AS com_prazo FROM pedido_prazos`) as { n: number; com_prazo: number }[];
+    out.tabelaDepois = cont2[0];
+  } catch (e) {
+    out.carregarPrazosErro = String(e).slice(0, 300);
   }
 
   return NextResponse.json(out);
