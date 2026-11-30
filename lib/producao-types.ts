@@ -81,6 +81,11 @@ export interface DemandaPlacaRow {
   // despacho, mais urgente que a meta média de "dias de estoque" (ver
   // lib/demanda.ts e critério nº-1 em app/producao/page.tsx).
   pecasPendentesDespacho: number;
+  // Mesmas peças pendentes, agrupadas por prazo de envio (mais próximo
+  // primeiro; prazoMs null = a plataforma não informou o prazo) — usado
+  // pra priorizar o produto cujo pedido vence antes. Ver
+  // lib/prazos-despacho.ts.
+  pendentesPorPrazo?: { prazoMs: number | null; pecas: number }[];
 }
 
 export interface NaoIdentificadoRow {

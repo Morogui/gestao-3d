@@ -37,11 +37,11 @@ const DESPACHADO = new Set([
   "cancelled",
   "in_cancel",
   "invalidated",
-  ]);
+]);
 
 export function statusIndicaDespachado(
   shippingStatus: string | null | undefined
-  ): boolean {
+): boolean {
   return DESPACHADO.has((shippingStatus || "").toLowerCase());
 }
 
@@ -51,59 +51,59 @@ function pedidoAindaNaoDespachado(order: OrderSummary): boolean {
 
 function normalize(s: string): string {
   return s
-  .toLowerCase()
-  .normalize("NFD")
-  .replace(new RegExp("[\\u0300-\\u036f]", "g"), "")
-  .replace(/[^a-z0-9]+/g, " ")
-  .trim();
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(new RegExp("[\\u0300-\\u036f]", "g"), "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
 const STOPWORDS = new Set([
   "de", "da", "do", "das", "dos", "e", "com", "sem", "para", "pra", "um",
   "uma", "uns", "umas", "no", "na", "nos", "nas", "os", "as", "por", "em",
   "a", "o",
-  ]);
+]);
 
 function palavrasSignificativas(s: string): string[] {
   return normalize(s)
-  .split(" ")
-  .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+    .split(" ")
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
 }
 
 function textoCorresponde(referencia: string, tituloOuSku: string): boolean {
   const alvo = normalize(tituloOuSku);
   if (!alvo) return false;
 
-const frases = referencia
-  .split("|")
-  .map((f) => f.trim())
-  .filter(Boolean);
+  const frases = referencia
+    .split("|")
+    .map((f) => f.trim())
+    .filter(Boolean);
 
-return frases.some((frase) => {
-  const ref = normalize(frase);
-  if (!ref) return false;
-  if (alvo.includes(ref) || ref.includes(alvo)) return true;
+  return frases.some((frase) => {
+    const ref = normalize(frase);
+    if (!ref) return false;
+    if (alvo.includes(ref) || ref.includes(alvo)) return true;
 
-                   const palavrasRef = palavrasSignificativas(frase);
-  if (palavrasRef.length === 0) return false;
-  const tokensAlvoArr = alvo.split(" ");
-  const tokensAlvo = new Set(tokensAlvoArr);
-  if (!palavrasRef.every((p) => tokensAlvo.has(p))) return false;
+    const palavrasRef = palavrasSignificativas(frase);
+    if (palavrasRef.length === 0) return false;
+    const tokensAlvoArr = alvo.split(" ");
+    const tokensAlvo = new Set(tokensAlvoArr);
+    if (!palavrasRef.every((p) => tokensAlvo.has(p))) return false;
 
-                   const palavrasAlvoSignificativas = new Set(
-                     tokensAlvoArr.filter((w) => w.length >= 3 && !STOPWORDS.has(w))
-                     );
-  if (palavrasRef.length / palavrasAlvoSignificativas.size < 0.4) {
-    return false;
-  }
+    const palavrasAlvoSignificativas = new Set(
+      tokensAlvoArr.filter((w) => w.length >= 3 && !STOPWORDS.has(w))
+    );
+    if (palavrasRef.length / palavrasAlvoSignificativas.size < 0.4) {
+      return false;
+    }
 
-                   return true;
-});
+    return true;
+  });
 }
 
 const CORES_CONHECIDAS = [
   "branco", "preto", "preta", "cinza", "marrom", "prata", "bege", "laranja",
-  ];
+];
 
 function corDoTexto(texto: string): string | null {
   const tokensNaOrdem = normalize(texto).split(" ");
@@ -117,32 +117,20 @@ function corDoTexto(texto: string): string | null {
   return ultima;
 }
 
-// Kits "(kit 1/2/3)": quando o casamento é por texto (sem SKU/item_id exato), o
-// número do kit vem do título ("... Kit 3") e vale como multiplicador de peças.
-export function multiplicadorKit(
-  placa: PlacaRow,
-  item: { title: string; sku: string; hasCustomSku: boolean }
-): number {
-  if (!/kit\s*1\s*\/\s*2\s*\/\s*3/i.test(placa.nome)) return 1;
-  const re = /\bkit\s*([123])\b/i;
-  const m = re.exec(item.title) ?? (item.hasCustomSku ? re.exec(item.sku) : null);
-  return m ? Number(m[1]) : 1;
-}
-
 export function correspondeAoItem(placa: PlacaRow, tituloOuSku: string): boolean {
   const bateu =
     textoCorresponde(placa.skuOuKit, tituloOuSku) ||
     textoCorresponde(placa.nome, tituloOuSku) ||
     (placa.frasesCorrespondencia
-     ? textoCorresponde(placa.frasesCorrespondencia, tituloOuSku)
-     : false);
+      ? textoCorresponde(placa.frasesCorrespondencia, tituloOuSku)
+      : false);
   if (!bateu) return false;
 
-const corPlaca = corDoTexto(placa.nome);
+  const corPlaca = corDoTexto(placa.nome);
   const corTexto = corDoTexto(tituloOuSku);
   if (corPlaca && corTexto && corPlaca !== corTexto) return false;
 
-return true;
+  return true;
 }
 
 // Casamento exato por item_id da ML (MLBxxxxx) — critério de PRIORIDADE
@@ -167,7 +155,7 @@ return true;
 function idPorItemId(
   itemId: string | undefined,
   skuPlacaMap: SkuPlacaMap
-  ): SkuPlacaEntry[] | undefined {
+): SkuPlacaEntry[] | undefined {
   if (!itemId || itemId === "—") return undefined;
   return skuPlacaMap.get(normalize(itemId));
 }
@@ -176,29 +164,37 @@ export function matchItemToPlacaIds(
   item: { itemId?: string; sku: string; hasCustomSku: boolean; title: string },
   placas: PlacaRow[],
   skuPlacaMap: SkuPlacaMap
-  ): number[] {
+): number[] {
   const porItemId = idPorItemId(item.itemId, skuPlacaMap);
   if (porItemId && porItemId.length > 0) {
     return porItemId.map((e) => e.placaId);
   }
 
-if (item.hasCustomSku) {
-  const entradas = skuPlacaMap.get(normalize(item.sku));
-  if (entradas && entradas.length > 0) {
-    return entradas.map((e) => e.placaId);
+  if (item.hasCustomSku) {
+    const entradas = skuPlacaMap.get(normalize(item.sku));
+    if (entradas && entradas.length > 0) {
+      return entradas.map((e) => e.placaId);
+    }
   }
-}
 
-const ids: number[] = [];
+  const ids: number[] = [];
   for (const placa of placas) {
     if (
       correspondeAoItem(placa, item.title) ||
       (item.hasCustomSku && correspondeAoItem(placa, item.sku))
-      ) {
+    ) {
       ids.push(placa.id);
     }
   }
   return ids;
+}
+
+// Peças de pedidos pendentes de despacho agrupadas por prazo de envio —
+// prazoMs = null quando a plataforma não informou o prazo daquele pedido.
+// Ordenado do prazo mais próximo pro mais distante (null por último).
+export interface PendentePorPrazo {
+  prazoMs: number | null;
+  pecas: number;
 }
 
 export interface DemandaPlaca {
@@ -210,6 +206,7 @@ export interface DemandaPlaca {
   aProduzir: number;
   ultimaVendaEm: string | null;
   pecasPendentesDespacho: number;
+  pendentesPorPrazo?: PendentePorPrazo[];
 }
 
 // Mapeamento exato SKU → placa(s), vindo da tabela sku_placa. Chave =
@@ -228,11 +225,11 @@ export interface NaoIdentificado {
   qtyPeriodo: number;
   qtyFull: number;
   amostras: {
-  titulo: string;
-  sku: string;
-  quantity: number;
-  isFull: boolean;
-  itemId: string;
+    titulo: string;
+    sku: string;
+    quantity: number;
+    isFull: boolean;
+    itemId: string;
   }[];
 }
 
@@ -254,81 +251,88 @@ export function resolverBaixaDoPedido(
   order: OrderSummary,
   placas: PlacaRow[],
   skuPlacaMap: SkuPlacaMap
-  ): BaixaItem[] {
+): BaixaItem[] {
   const porPlaca = new Map<number, number>();
   const somar = (placaId: number, qty: number) => {
     porPlaca.set(placaId, (porPlaca.get(placaId) ?? 0) + qty);
   };
 
-for (const item of order.items) {
-  let casou = false;
+  for (const item of order.items) {
+    let casou = false;
 
-  const porItemId = idPorItemId(item.itemId, skuPlacaMap);
-  if (porItemId && porItemId.length > 0) {
-    casou = true;
-    for (const entrada of porItemId) {
-      somar(entrada.placaId, item.quantity * entrada.pecasPorUnidade);
-    }
-  }
-
-  if (!casou && item.hasCustomSku) {
-    const entradas = skuPlacaMap.get(normalize(item.sku));
-    if (entradas && entradas.length > 0) {
+    const porItemId = idPorItemId(item.itemId, skuPlacaMap);
+    if (porItemId && porItemId.length > 0) {
       casou = true;
-      for (const entrada of entradas) {
+      for (const entrada of porItemId) {
         somar(entrada.placaId, item.quantity * entrada.pecasPorUnidade);
       }
     }
-  }
 
-  if (!casou) {
-    for (const placa of placas) {
-      if (
-        correspondeAoItem(placa, item.title) ||
-        (item.hasCustomSku && correspondeAoItem(placa, item.sku))
+    if (!casou && item.hasCustomSku) {
+      const entradas = skuPlacaMap.get(normalize(item.sku));
+      if (entradas && entradas.length > 0) {
+        casou = true;
+        for (const entrada of entradas) {
+          somar(entrada.placaId, item.quantity * entrada.pecasPorUnidade);
+        }
+      }
+    }
+
+    if (!casou) {
+      for (const placa of placas) {
+        if (
+          correspondeAoItem(placa, item.title) ||
+          (item.hasCustomSku && correspondeAoItem(placa, item.sku))
         ) {
-        somar(placa.id, item.quantity * multiplicadorKit(placa, item));
+          somar(placa.id, item.quantity);
+        }
       }
     }
   }
+
+  return Array.from(porPlaca.entries()).map(([placaId, pecas]) => ({
+    placaId,
+    pecas,
+  }));
 }
 
-return Array.from(porPlaca.entries()).map(([placaId, pecas]) => ({
-  placaId,
-  pecas,
-}));
-}
-
+// prazos (opcional): chave "plataforma:idDoPedido" → prazo de despacho em
+// epoch ms (ver lib/prazos-despacho.ts). Sem ele, pendentesPorPrazo sai
+// com todas as peças em prazoMs = null.
 export function calcularDemandaSemanal(
   orders: OrderSummary[],
   placas: PlacaRow[],
   skuPlacaMap: SkuPlacaMap = new Map(),
   diasNoPeriodo: number = 7,
-  ignorados: Set<string> = new Set()
-  ): ResultadoDemanda {
+  ignorados: Set<string> = new Set(),
+  prazos: Map<string, number> = new Map()
+): ResultadoDemanda {
   const vendidoPorPlaca = new Map<number, number>();
   const vendidoFullPorPlaca = new Map<number, number>();
   const ultimaVendaPorPlaca = new Map<number, string>();
   const pendenteDespachoPorPlaca = new Map<number, number>();
+  // placaId -> (prazoMs ou -1 pra "sem prazo") -> peças
+  const pendentePrazoPorPlaca = new Map<number, Map<number, number>>();
   const naoIdentificado: NaoIdentificado = {
     qtyPeriodo: 0,
     qtyFull: 0,
     amostras: [],
   };
 
-const somar = (
-  placaId: number,
-  qty: number,
-  isFull: boolean,
-  dataCriacao: string,
-  pendenteDespacho: boolean
+  const somar = (
+    placaId: number,
+    qty: number,
+    isFull: boolean,
+    dataCriacao: string,
+    pendenteDespacho: boolean,
+    prazoMs: number | null
   ) => {
     vendidoPorPlaca.set(placaId, (vendidoPorPlaca.get(placaId) ?? 0) + qty);
     if (isFull) {
       vendidoFullPorPlaca.set(
         placaId,
         (vendidoFullPorPlaca.get(placaId) ?? 0) + qty
-        );
+      );
     }
     const atual = ultimaVendaPorPlaca.get(placaId);
     if (!atual || dataCriacao > atual) {
@@ -338,88 +342,98 @@ const somar = (
       pendenteDespachoPorPlaca.set(
         placaId,
         (pendenteDespachoPorPlaca.get(placaId) ?? 0) + qty
-        );
+      );
+      const grupos = pendentePrazoPorPlaca.get(placaId) ?? new Map<number, number>();
+      const chave = prazoMs ?? -1;
+      grupos.set(chave, (grupos.get(chave) ?? 0) + qty);
+      pendentePrazoPorPlaca.set(placaId, grupos);
     }
   };
 
-for (const order of orders) {
-  const isFull = order.shippingMode === "Full";
-  const pendenteDespacho =
-    pedidoFoiVendido(order) && !isFull && pedidoAindaNaoDespachado(order);
-  for (const item of order.items) {
-    let casou = false;
+  for (const order of orders) {
+    const isFull = order.shippingMode === "Full";
+    const pendenteDespacho =
+      pedidoFoiVendido(order) && pedidoAindaNaoDespachado(order);
+    const prazoMs = pendenteDespacho
+      ? prazos.get(`${order.plataforma}:${order.id}`) ?? null
+      : null;
+    for (const item of order.items) {
+      let casou = false;
 
-  const porItemId = idPorItemId(item.itemId, skuPlacaMap);
-    if (porItemId && porItemId.length > 0) {
-      casou = true;
-      for (const entrada of porItemId) {
-        somar(
-          entrada.placaId,
-          item.quantity * entrada.pecasPorUnidade,
-          isFull,
-          order.dateCreated,
-          pendenteDespacho
-          );
-      }
-    }
-
-  if (!casou && item.hasCustomSku) {
-    const entradas = skuPlacaMap.get(normalize(item.sku));
-    if (entradas && entradas.length > 0) {
-      casou = true;
-      for (const entrada of entradas) {
-        somar(
-          entrada.placaId,
-          item.quantity * entrada.pecasPorUnidade,
-          isFull,
-          order.dateCreated,
-          pendenteDespacho
-          );
-      }
-    }
-  }
-
-  if (!casou) {
-    for (const placa of placas) {
-      if (
-        correspondeAoItem(placa, item.title) ||
-        (item.hasCustomSku && correspondeAoItem(placa, item.sku))
-        ) {
+      const porItemId = idPorItemId(item.itemId, skuPlacaMap);
+      if (porItemId && porItemId.length > 0) {
         casou = true;
-        somar(
-          placa.id,
-          item.quantity * multiplicadorKit(placa, item),
-          isFull,
-          order.dateCreated,
-          pendenteDespacho
+        for (const entrada of porItemId) {
+          somar(
+            entrada.placaId,
+            item.quantity * entrada.pecasPorUnidade,
+            isFull,
+            order.dateCreated,
+            pendenteDespacho,
+            prazoMs
           );
+        }
+      }
+
+      if (!casou && item.hasCustomSku) {
+        const entradas = skuPlacaMap.get(normalize(item.sku));
+        if (entradas && entradas.length > 0) {
+          casou = true;
+          for (const entrada of entradas) {
+            somar(
+              entrada.placaId,
+              item.quantity * entrada.pecasPorUnidade,
+              isFull,
+              order.dateCreated,
+              pendenteDespacho,
+              prazoMs
+            );
+          }
+        }
+      }
+
+      if (!casou) {
+        for (const placa of placas) {
+          if (
+            correspondeAoItem(placa, item.title) ||
+            (item.hasCustomSku && correspondeAoItem(placa, item.sku))
+          ) {
+            casou = true;
+            somar(
+              placa.id,
+              item.quantity,
+              isFull,
+              order.dateCreated,
+              pendenteDespacho,
+              prazoMs
+            );
+          }
+        }
+      }
+
+      if (!casou) {
+        const chave = chaveItemIgnorado(
+          item.hasCustomSku ? item.sku : "",
+          item.title
+        );
+        if (!ignorados.has(chave)) {
+          naoIdentificado.qtyPeriodo += item.quantity;
+          if (isFull) naoIdentificado.qtyFull += item.quantity;
+          if (naoIdentificado.amostras.length < 20) {
+            naoIdentificado.amostras.push({
+              titulo: item.title,
+              sku: item.hasCustomSku ? item.sku : "",
+              quantity: item.quantity,
+              isFull,
+              itemId: item.itemId,
+            });
+          }
+        }
       }
     }
   }
 
-  if (!casou) {
-    const chave = chaveItemIgnorado(
-      item.hasCustomSku ? item.sku : "",
-      item.title
-      );
-    if (!ignorados.has(chave)) {
-      naoIdentificado.qtyPeriodo += item.quantity;
-      if (isFull) naoIdentificado.qtyFull += item.quantity;
-      if (naoIdentificado.amostras.length < 20) {
-        naoIdentificado.amostras.push({
-          titulo: item.title,
-          sku: item.hasCustomSku ? item.sku : "",
-          quantity: item.quantity,
-          isFull,
-          itemId: item.itemId,
-        });
-      }
-    }
-  }
-  }
-}
-
-const porPlaca = new Map<number, DemandaPlaca>();
+  const porPlaca = new Map<number, DemandaPlaca>();
   for (const placa of placas) {
     const qtyVendidaPeriodo = vendidoPorPlaca.get(placa.id) ?? 0;
     const qtyVendidaFull = vendidoFullPorPlaca.get(placa.id) ?? 0;
@@ -427,8 +441,18 @@ const porPlaca = new Map<number, DemandaPlaca>();
     const mediaMensal = (qtyVendidaPeriodo / diasNoPeriodo) * 30;
     const recomendadoEstoque = Math.ceil(mediaMensal * 1.3);
     const aProduzir = placa.descontinuada
-    ? 0
+      ? 0
       : Math.max(0, recomendadoEstoque - placa.estoque);
+    const pendentesPorPrazo: PendentePorPrazo[] = Array.from(
+      (pendentePrazoPorPlaca.get(placa.id) ?? new Map<number, number>()).entries()
+    )
+      .map(([k, pecas]) => ({ prazoMs: k === -1 ? null : k, pecas }))
+      .sort((a, b) => {
+        if (a.prazoMs === null && b.prazoMs === null) return 0;
+        if (a.prazoMs === null) return 1;
+        if (b.prazoMs === null) return -1;
+        return a.prazoMs - b.prazoMs;
+      });
     porPlaca.set(placa.id, {
       placaId: placa.id,
       qtyVendidaPeriodo,
@@ -438,8 +462,9 @@ const porPlaca = new Map<number, DemandaPlaca>();
       aProduzir,
       ultimaVendaEm: ultimaVendaPorPlaca.get(placa.id) ?? null,
       pecasPendentesDespacho: pendenteDespachoPorPlaca.get(placa.id) ?? 0,
+      pendentesPorPrazo,
     });
   }
 
-return { porPlaca, naoIdentificado };
+  return { porPlaca, naoIdentificado };
 }
