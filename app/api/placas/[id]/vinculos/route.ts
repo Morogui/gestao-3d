@@ -110,7 +110,10 @@ export async function GET(
   });
 }
 
-// body: { itens: [{ sku, pecasPorUnidade }], confirmar?: boolean }
+// body: { itens: [{ sku, pecasPorUnidade }], remover?: string[],
+//         adicionar?: [{ sku, pecasPorUnidade }], confirmar?: boolean }
+// adicionar (2026-12-01): vincula a placa a um SKU que ainda não estava na
+// lista (busca de SKU no popup — placa que divide com mais SKUs).
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
@@ -125,11 +128,13 @@ export async function POST(
     itens?: { sku: string; pecasPorUnidade: number }[];
     confirmar?: boolean;
     remover?: string[];
+    adicionar?: { sku: string; pecasPorUnidade: number }[];
   } | null;
   const itens = body?.itens ?? [];
+  const adicionar = body?.adicionar ?? [];
   const remover = (body?.remover ?? []).filter((s) => typeof s === "string" && s.length > 0);
 
-  for (const it of itens) {
+  for (const it of [...itens, ...adicionar]) {
     const q = Number(it.pecasPorUnidade);
     if (!it.sku || !Number.isFinite(q) || q <= 0) {
       return NextResponse.json(
@@ -137,6 +142,20 @@ export async function POST(
         { status: 400 }
       );
     }
+  }
+  // Novos vínculos: apaga qualquer linha igual (mesma placa + SKU, ignorando
+  // espaço/caixa) e insere de novo — evita depender de índice único.
+  for (const it of adicionar) {
+    await sql`
+      DELETE FROM sku_placa
+      WHERE placa_id = ${placaId}
+        AND (sku = ${it.sku}
+             OR lower(regexp_replace(sku, '[[:space:]_-]+', '', 'g')) = ${normSku(it.sku)})
+    `;
+    await sql`
+      INSERT INTO sku_placa (sku, placa_id, pecas_por_unidade)
+      VALUES (${it.sku}, ${placaId}, ${Number(it.pecasPorUnidade)})
+    `;
   }
   for (const it of itens) {
     await sql`
