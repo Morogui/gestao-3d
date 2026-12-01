@@ -15,6 +15,9 @@ export const dynamic = "force-dynamic";
 async function garantirColunaMaterial() {
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS material TEXT`;
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS cor_filamento TEXT`;
+  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS pecas_por_placa_usada NUMERIC`;
+  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS gramas_por_placa_usada NUMERIC`;
+  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS tempo_por_placa_usada_horas NUMERIC`;
 }
 
 // Resolve qual entrada de estoque deve ser descontada, a partir da cor
@@ -156,8 +159,15 @@ export async function PATCH(
       UPDATE producoes
       SET status = 'concluida', concluido_em = now()
       WHERE id = ${id} AND status = 'em_andamento'
-      RETURNING placa_id, quantidade_placas, material
-    `) as { placa_id: number; quantidade_placas: string; material: string | null }[];
+      RETURNING placa_id, quantidade_placas, material,
+        pecas_por_placa_usada, gramas_por_placa_usada
+    `) as {
+      placa_id: number;
+      quantidade_placas: string;
+      material: string | null;
+      pecas_por_placa_usada: string | null;
+      gramas_por_placa_usada: string | null;
+    }[];
 
     if (rows.length === 0) {
       return NextResponse.json(
@@ -166,7 +176,12 @@ export async function PATCH(
       );
     }
 
-    const { placa_id: placaId, quantidade_placas: quantidadePlacas, material } = rows[0];
+    const {
+      placa_id: placaId,
+      quantidade_placas: quantidadePlacas,
+      pecas_por_placa_usada: pecasUsadaRaw,
+      gramas_por_placa_usada: gramasUsadaRaw,
+    } = rows[0];
     const placaRows = (await sql`
       SELECT nome, pecas_por_placa, saida_extra_placa_id, saida_extra_pecas, peso_placa_gramas
       FROM placas WHERE id = ${placaId}
@@ -177,14 +192,24 @@ export async function PATCH(
       saida_extra_pecas: string | null;
       peso_placa_gramas: string | null;
     }[];
-    const pecasPorPlaca = Number(placaRows[0]?.pecas_por_placa ?? 0);
+    // Placa parcial (ou override por máquina): se esta carga guardou
+    // quantas peças entraram, usa isso no lugar do cadastro da placa.
+    const pecasUsada = Number(pecasUsadaRaw ?? 0);
+    const parcial = pecasUsada > 0;
+    const pecasPorPlaca = parcial
+      ? pecasUsada
+      : Number(placaRows[0]?.pecas_por_placa ?? 0);
     const saidaExtraPlacaId = placaRows[0]?.saida_extra_placa_id ?? null;
     const saidaExtraPecas = placaRows[0]?.saida_extra_pecas
       ? Number(placaRows[0].saida_extra_pecas)
       : 0;
-    const pesoPlacaGramas = placaRows[0]?.peso_placa_gramas
-      ? Number(placaRows[0].peso_placa_gramas)
-      : null;
+    const gramasUsada = Number(gramasUsadaRaw ?? 0);
+    const pesoPlacaGramas =
+      parcial && gramasUsada > 0
+        ? gramasUsada
+        : placaRows[0]?.peso_placa_gramas
+        ? Number(placaRows[0].peso_placa_gramas)
+        : null;
 
     // Peças perdidas em falhas pontuais (a impressão continuou, só essas
     // peças específicas foram descartadas) são descontadas do total
@@ -204,8 +229,10 @@ export async function PATCH(
     // Placa "mista" (ex: Suporte Carro - Mista): cada impressão também
     // rende peças de uma OUTRA placa (saida_extra_placa_id), além da
     // sua própria. Credita esse extra também (pedido 2026-07-24).
+    // Em carga parcial a saída extra NÃO é creditada (não dá pra saber
+    // quantas peças extras saíram numa placa incompleta).
     let pecasExtraProduzidas = 0;
-    if (saidaExtraPlacaId && saidaExtraPecas > 0) {
+    if (!parcial && saidaExtraPlacaId && saidaExtraPecas > 0) {
       pecasExtraProduzidas = Number(quantidadePlacas) * saidaExtraPecas;
       await creditarPecas(saidaExtraPlacaId, pecasExtraProduzidas);
     }
@@ -214,6 +241,7 @@ export async function PATCH(
     // da peça) × quantidade de placas impressas; o peso gasto na
     // impressora não muda se uma peça específica depois é rejeitada por
     // falha (falhas_peca), então não descontamos pecasComFalha aqui.
+    // Em carga parcial usa as gramas informadas/estimadas dessa carga.
     let gramasFilamentoDescontadas = 0;
     if (pesoPlacaGramas) {
       gramasFilamentoDescontadas = Number(quantidadePlacas) * pesoPlacaGramas;
