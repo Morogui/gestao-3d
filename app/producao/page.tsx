@@ -620,7 +620,7 @@ export default function ProducaoPage() {
   const pecasEmProducaoPorPlaca = useMemo(() => {
     const map = new Map<number, number>();
     for (const p of producoesEmAndamento) {
-      const pecas = Number(p.quantidade_placas) * Number(p.pecas_por_placa);
+      const pecas = Number(p.quantidade_placas) * (Number((p as { pecas_por_placa_usada?: string | null }).pecas_por_placa_usada) > 0 ? Number((p as { pecas_por_placa_usada?: string | null }).pecas_por_placa_usada) : Number(p.pecas_por_placa));
       map.set(p.placa_id, (map.get(p.placa_id) ?? 0) + pecas);
     }
     return map;
@@ -914,7 +914,9 @@ export default function ProducaoPage() {
     material: "PLA" | "PETG",
     pecasPorPlacaUsada?: number,
     ganchosPorPlacaUsada?: number,
-    corFilamento?: string
+    corFilamento?: string,
+    gramasPorPlacaUsada?: number,
+    tempoPorPlacaUsadaHoras?: number
   ) {
     setCarregando((prev) => ({ ...prev, [machineId]: true }));
     try {
@@ -929,6 +931,8 @@ export default function ProducaoPage() {
           pecasPorPlacaUsada: pecasPorPlacaUsada ?? null,
           ganchosPorPlacaUsada: ganchosPorPlacaUsada ?? null,
           corFilamento: corFilamento ?? null,
+          gramasPorPlacaUsada: gramasPorPlacaUsada ?? null,
+          tempoPorPlacaUsadaHoras: tempoPorPlacaUsadaHoras ?? null,
         }),
       });
       if (!res.ok) {
@@ -1605,6 +1609,9 @@ async function corrigirTempo() {
               carregando={Boolean(carregando[machine.id])}
               onIniciar={(placaId, qtd, material, pecasPorPlacaUsada, ganchosPorPlacaUsada, corFilamento) =>
                 abrirConfirmacaoImpressao(placaId, machine.id, qtd, material, pecasPorPlacaUsada, ganchosPorPlacaUsada, corFilamento)
+              }
+              onIniciarParcial={(placaId, qtd, pecas, gramas, horas, cor) =>
+                iniciarProducao(placaId, machine.id, qtd, "PETG", pecas, undefined, cor, gramas, horas)
               }
               onConcluir={(id) => concluirProducao(id, machine.id)}
               onCancelar={(id) => cancelarProducao(id, machine.id)}
@@ -2321,6 +2328,7 @@ function PrinterCard({
   aberturaHora,
   carregando,
   onIniciar,
+  onIniciarParcial,
   onConcluir,
   onCancelar,
   onFalhaPlaca,
@@ -2337,6 +2345,7 @@ function PrinterCard({
   aberturaHora: number;
   carregando: boolean;
   onIniciar: (placaId: number, quantidadePlacas: number, material: "PLA" | "PETG", pecasPorPlacaUsada?: number, ganchosPorPlacaUsada?: number, corFilamento?: string) => void;
+  onIniciarParcial: (placaId: number, quantidadePlacas: number, pecas: number, gramas: number, horas: number, corFilamento?: string) => void;
   onConcluir: (id: number) => void;
   onCancelar: (id: number) => void;
   onFalhaPlaca: (id: number, gramas: number) => void;
@@ -2391,7 +2400,10 @@ function PrinterCard({
   const placa = producao ? placaPorId.get(producao.placa_id) : undefined;
   const placaNome = placa?.nome ?? producao?.placa_nome ?? "";
   const pecasPorPlaca = placa?.pecasPorPlaca ?? Number(producao?.pecas_por_placa ?? 0);
-  const totalPecas = producao ? Number(producao.quantidade_placas) * pecasPorPlaca : 0;
+  const pecasUsadaProd = Number((producao as { pecas_por_placa_usada?: string | null } | undefined)?.pecas_por_placa_usada ?? 0);
+  const tempoUsadaProd = Number((producao as { tempo_por_placa_usada_horas?: string | null } | undefined)?.tempo_por_placa_usada_horas ?? 0);
+  const parcialProd = pecasUsadaProd > 0;
+  const totalPecas = producao ? Number(producao.quantidade_placas) * (parcialProd ? pecasUsadaProd : pecasPorPlaca) : 0;
   // Placa "Mista" (papel='corpo' com saída extra pro Gancho Compartilhado)
   // — pedido do Guilherme em 2026-07-31, olhando o card rodando "Suporte
   // BMW - Mista (Preto)": "Está mostrando que é feita 3 por placa, mas na
@@ -2406,14 +2418,18 @@ function PrinterCard({
       ? placaPorId.get(placa.saidaExtraPlacaId)
       : undefined;
   const totalPecasExtra =
-    producao && placa?.saidaExtraPecas
+    producao && placa?.saidaExtraPecas && !parcialProd
       ? Number(producao.quantidade_placas) * placa.saidaExtraPecas
       : 0;
 
   // Progresso da impressão (só visual): tempo decorrido vs tempo previsto
   // (tempo da placa × nº de placas), com horário previsto de término.
   const tempoTotalH =
-    producao && placa?.tempoPlacaHoras ? placa.tempoPlacaHoras * Number(producao.quantidade_placas) : 0;
+    producao && parcialProd && tempoUsadaProd > 0
+      ? tempoUsadaProd * Number(producao.quantidade_placas)
+      : producao && placa?.tempoPlacaHoras
+      ? placa.tempoPlacaHoras * Number(producao.quantidade_placas)
+      : 0;
   const inicioMs = producao ? new Date(producao.iniciado_em).getTime() : 0;
   const decorridoH = producao ? (Date.now() - inicioMs) / 3600000 : 0;
   const pctProgresso = tempoTotalH > 0 ? Math.min(100, Math.max(0, Math.round((decorridoH / tempoTotalH) * 100))) : 0;
@@ -2729,6 +2745,7 @@ function PrinterCard({
           aberturaHora={aberturaHora}
           carregando={carregando}
           onIniciar={onIniciar}
+          onIniciarParcial={onIniciarParcial}
         />
                 </>
       )}
@@ -2745,6 +2762,7 @@ function CarregarPlacaForm({
   aberturaHora,
   carregando,
   onIniciar,
+  onIniciarParcial,
 }: {
   machine: MachineRow;
   filaPrioridade: FilaPrioridadeItem[];
@@ -2753,6 +2771,7 @@ function CarregarPlacaForm({
   aberturaHora: number;
   carregando: boolean;
   onIniciar: (placaId: number, quantidadePlacas: number, material: "PLA" | "PETG", pecasPorPlacaUsada?: number, ganchosPorPlacaUsada?: number, corFilamento?: string) => void;
+  onIniciarParcial: (placaId: number, quantidadePlacas: number, pecas: number, gramas: number, horas: number, corFilamento?: string) => void;
 }) {
   const [placaId, setPlacaId] = useState<number | "">(filaPrioridade[0]?.placa.id ?? "");
   const [quantidade, setQuantidade] = useState(1);
@@ -2763,6 +2782,13 @@ function CarregarPlacaForm({
   const [filaAberta, setFilaAberta] = useState(false);
   const [material, setMaterial] = useState<"PLA" | "PETG">("PLA");
   const [corFilamento, setCorFilamento] = useState<string>("colorido");
+  const [parcialAberto, setParcialAberto] = useState(false);
+  const [parcPecas, setParcPecas] = useState("");
+  const [parcHoras, setParcHoras] = useState("");
+  const [parcMin, setParcMin] = useState("");
+  const [parcGramas, setParcGramas] = useState("");
+  const [parcEditouTempo, setParcEditouTempo] = useState(false);
+  const [parcEditouGramas, setParcEditouGramas] = useState(false);
   useEffect(() => {
     setMaterial("PLA");
     setCorFilamento("colorido");
@@ -3085,6 +3111,120 @@ function CarregarPlacaForm({
           {carregando ? "Carregando..." : "Carregar máquina"}
         </button>
       </div>
+
+      <button
+        type="button"
+        disabled={carregando || !placaId}
+        onClick={() => setParcialAberto((v) => !v)}
+        className="w-full rounded border border-amber-400 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+      >
+        {parcialAberto ? "Fechar carga parcial" : "Carregar máquina parcialmente"}
+      </button>
+      {parcialAberto && placaId && placaSelecionada && (
+        <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-2">
+          <p className="text-[11px] text-amber-800">
+            Placa cheia: {placaSelecionada.pecasPorPlaca} pç · {placaSelecionada.tempoPlacaHoras?.toFixed(1)} h ·{" "}
+            {placaSelecionada.pesoPlacaGramas ? Math.round(Number(placaSelecionada.pesoPlacaGramas)) + " g" : "peso não cadastrado"}.
+            Ao concluir, só as peças informadas entram no estoque.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[11px] text-gray-600">
+              Peças (de {placaSelecionada.pecasPorPlaca})
+              <input
+                type="number"
+                min={1}
+                max={placaSelecionada.pecasPorPlaca}
+                value={parcPecas}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setParcPecas(v);
+                  const n = Number(v);
+                  if (n > 0 && placaSelecionada.pecasPorPlaca > 0) {
+                    const fr = n / placaSelecionada.pecasPorPlaca;
+                    if (!parcEditouTempo && placaSelecionada.tempoPlacaHoras) {
+                      const tm = Math.round(Number(placaSelecionada.tempoPlacaHoras) * fr * 60);
+                      setParcHoras(String(Math.floor(tm / 60)));
+                      setParcMin(String(tm % 60));
+                    }
+                    if (!parcEditouGramas && placaSelecionada.pesoPlacaGramas) {
+                      setParcGramas(String(Math.round(Number(placaSelecionada.pesoPlacaGramas) * fr)));
+                    }
+                  }
+                }}
+                className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-xs"
+              />
+            </label>
+            <label className="text-[11px] text-gray-600">
+              Filamento (g)
+              <input
+                type="number"
+                min={1}
+                value={parcGramas}
+                onChange={(e) => {
+                  setParcEditouGramas(true);
+                  setParcGramas(e.target.value);
+                }}
+                className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-xs"
+              />
+            </label>
+            <label className="text-[11px] text-gray-600">
+              Tempo (h)
+              <input
+                type="number"
+                min={0}
+                value={parcHoras}
+                onChange={(e) => {
+                  setParcEditouTempo(true);
+                  setParcHoras(e.target.value);
+                }}
+                className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-xs"
+              />
+            </label>
+            <label className="text-[11px] text-gray-600">
+              Tempo (min)
+              <input
+                type="number"
+                min={0}
+                value={parcMin}
+                onChange={(e) => {
+                  setParcEditouTempo(true);
+                  setParcMin(e.target.value);
+                }}
+                className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-xs"
+              />
+            </label>
+          </div>
+          <p className="text-[11px] text-gray-500">Valores por placa (usa a quantidade de placas acima).</p>
+          <button
+            type="button"
+            disabled={carregando}
+            onClick={() => {
+              const n = Number(parcPecas);
+              const g = Number(parcGramas);
+              const h = (Number(parcHoras) || 0) + (Number(parcMin) || 0) / 60;
+              if (!(n > 0) || n > placaSelecionada.pecasPorPlaca) {
+                alert(`Informe de 1 a ${placaSelecionada.pecasPorPlaca} peças.`);
+                return;
+              }
+              if (!(g > 0) || !(h > 0)) {
+                alert("Informe o filamento (g) e o tempo desta carga.");
+                return;
+              }
+              onIniciarParcial(placaId, quantidade, n, g, h, permiteEscolherCor ? corFilamento : undefined);
+              setParcialAberto(false);
+              setParcPecas("");
+              setParcHoras("");
+              setParcMin("");
+              setParcGramas("");
+              setParcEditouTempo(false);
+              setParcEditouGramas(false);
+            }}
+            className="w-full rounded bg-amber-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40"
+          >
+            Iniciar produção parcial
+          </button>
+        </div>
+      )}
     </div>
   );
 }
