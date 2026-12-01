@@ -302,8 +302,14 @@ export default function ProducaoPage() {
       totalPlacas: number;
       outrasPlacas: { nome: string; descontinuada: boolean; pecasPorUnidade: number; estoque: number }[];
       vendavel: number;
+      novo?: boolean;
     }[];
   } | null>(null);
+  // Busca de SKU no popup de conferencia (2026-12-01): permite vincular a
+  // placa a outro SKU que ainda nao esta na lista.
+  const [buscaSku, setBuscaSku] = useState("");
+  const [resultadosSku, setResultadosSku] = useState<string[]>([]);
+  const [buscandoSku, setBuscandoSku] = useState(false);
   const [qtdVinculo, setQtdVinculo] = useState<Record<string, string>>({});
   const [checkVinculo, setCheckVinculo] = useState<Record<string, boolean>>({});
   const [removerVinculo, setRemoverVinculo] = useState<Record<string, boolean>>({});
@@ -947,7 +953,44 @@ export default function ProducaoPage() {
     }
   }
 
-async function abrirConfirmacaoImpressao(
+async function pesquisarSkuVinculo(q: string) {
+    setBuscaSku(q);
+    if (q.trim().length < 2) { setResultadosSku([]); return; }
+    setBuscandoSku(true);
+    try {
+      const r = await fetch("/api/skus?q=" + encodeURIComponent(q.trim()) + "&agrupar=false");
+      const j: any = r.ok ? await r.json() : [];
+      const lista: any[] = Array.isArray(j) ? j : (j.skus || j.itens || []);
+      const vistos = new Set<string>();
+      const nomes: string[] = [];
+      for (const x of lista) {
+        const s = typeof x === "string" ? x : x && x.sku;
+        if (s && !vistos.has(s)) { vistos.add(s); nomes.push(s); }
+      }
+      setResultadosSku(nomes.slice(0, 30));
+    } catch {
+      setResultadosSku([]);
+    } finally {
+      setBuscandoSku(false);
+    }
+  }
+
+  function adicionarSkuVinculo(sku: string) {
+    setVinculosPopup((prev) => {
+      if (!prev || prev.itens.some((it) => it.sku === sku)) return prev;
+      return {
+        ...prev,
+        itens: [...prev.itens, { sku, tipo: "sku", pecasPorUnidade: 1, totalPlacas: 1, outrasPlacas: [], vendavel: 0, novo: true }],
+      };
+    });
+    setQtdVinculo((prev) => ({ ...prev, [sku]: "1" }));
+    setCheckVinculo((prev) => ({ ...prev, [sku]: true }));
+    setRemoverVinculo((prev) => ({ ...prev, [sku]: false }));
+    setBuscaSku("");
+    setResultadosSku([]);
+  }
+
+  async function abrirConfirmacaoImpressao(
     placaId: number,
     machineId: number,
     quantidadePlacas: number,
@@ -980,6 +1023,8 @@ async function abrirConfirmacaoImpressao(
       setQtdVinculo(q);
       setCheckVinculo(c);
       setRemoverVinculo({});
+      setBuscaSku("");
+      setResultadosSku([]);
     } else {
       setVinculosPopup(null);
     }
@@ -1013,12 +1058,16 @@ async function abrirConfirmacaoImpressao(
     const vp = vinculosPopup && vinculosPopup.placaId === c.placaId && !vinculosPopup.confirmado && vinculosPopup.itens.length > 0 ? vinculosPopup : null;
     let itensVinculo: { sku: string; pecasPorUnidade: number }[] = [];
     let removerSkus: string[] = [];
+    let adicionarSkus: { sku: string; pecasPorUnidade: number }[] = [];
     if (vp) {
-      removerSkus = vp.itens.filter((it) => removerVinculo[it.sku]).map((it) => it.sku);
+      // SKU adicionado pela busca e depois marcado "não usa" simplesmente some.
+      removerSkus = vp.itens.filter((it) => removerVinculo[it.sku] && !it.novo).map((it) => it.sku);
       itensVinculo = vp.itens.filter((it) => !removerVinculo[it.sku]).map((it) => ({
         sku: it.sku,
         pecasPorUnidade: Number(String(qtdVinculo[it.sku] ?? it.pecasPorUnidade).replace(",", ".")),
       }));
+      const novosSet = new Set(vp.itens.filter((it) => it.novo).map((it) => it.sku));
+      adicionarSkus = itensVinculo.filter((it) => novosSet.has(it.sku));
       if (itensVinculo.some((it) => !Number.isFinite(it.pecasPorUnidade) || it.pecasPorUnidade <= 0)) {
         setConfirmarImpressao({ ...c, erro: "Quantidade por SKU precisa ser maior que 0." });
         return;
@@ -1038,7 +1087,7 @@ async function abrirConfirmacaoImpressao(
         const rvp = await fetch("/api/placas/" + c.placaId + "/vinculos", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ itens: itensVinculo, remover: removerSkus, confirmar: true }),
+          body: JSON.stringify({ itens: itensVinculo, remover: removerSkus, adicionar: adicionarSkus, confirmar: true }),
         });
         if (!rvp.ok) {
           const dv = await rvp.json().catch(() => null);
@@ -2004,6 +2053,23 @@ async function corrigirTempo() {
                       </div>
                     </div>
                   ))}
+                </div>
+                <div className="mt-3">
+                  <p className="mb-1 text-xs font-medium text-gray-700">Esta placa divide com outro SKU? Pesquise e adicione:</p>
+                  <input type="text" value={buscaSku} placeholder="Buscar SKU..."
+                    onChange={(e) => pesquisarSkuVinculo(e.target.value)}
+                    className="w-full rounded border border-gray-300 px-2 py-1 text-xs" />
+                  {buscandoSku && <p className="mt-1 text-xs text-gray-400">Buscando...</p>}
+                  {resultadosSku.length > 0 && (
+                    <div className="mt-1 max-h-32 overflow-y-auto rounded border border-gray-200">
+                      {resultadosSku
+                        .filter((s) => !vinculosPopup.itens.some((it) => it.sku === s))
+                        .map((s) => (
+                          <button key={s} type="button" onClick={() => adicionarSkuVinculo(s)}
+                            className="block w-full px-2 py-1 text-left text-xs text-gray-800 hover:bg-gray-100">+ {s}</button>
+                        ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
