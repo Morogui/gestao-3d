@@ -1015,11 +1015,14 @@ async function pesquisarSkuVinculo(q: string) {
       vinc = null;
     }
     const precisaVinculos = !!(vinc && vinc.itens && vinc.itens.length > 0 && !vinc.confirmado);
-    if (precisaVinculos) {
+    if (vinc && vinc.itens) {
+      // Sempre guarda os vinculos (mesmo placa ja confirmada ou sem SKU) pra
+      // a busca de SKU funcionar em qualquer placa. SKUs de placa ja
+      // confirmada entram pre-marcados.
       setVinculosPopup(vinc);
       const q: Record<string, string> = {};
       const c: Record<string, boolean> = {};
-      for (const it of vinc.itens) { q[it.sku] = String(it.pecasPorUnidade); c[it.sku] = false; }
+      for (const it of vinc.itens) { q[it.sku] = String(it.pecasPorUnidade); c[it.sku] = !!vinc.confirmado; }
       setQtdVinculo(q);
       setCheckVinculo(c);
       setRemoverVinculo({});
@@ -1055,7 +1058,7 @@ async function pesquisarSkuVinculo(q: string) {
     if (!Number.isFinite(pecas) || pecas <= 0) { setConfirmarImpressao({ ...c, erro: "Informe as peças por placa (maior que 0)." }); return; }
     if (!Number.isFinite(gramas) || gramas < 0) { setConfirmarImpressao({ ...c, erro: "Informe o peso em gramas." }); return; }
     if (!Number.isFinite(horas) || horas <= 0) { setConfirmarImpressao({ ...c, erro: "Informe o tempo da placa." }); return; }
-    const vp = vinculosPopup && vinculosPopup.placaId === c.placaId && !vinculosPopup.confirmado && vinculosPopup.itens.length > 0 ? vinculosPopup : null;
+    const vp = vinculosPopup && vinculosPopup.placaId === c.placaId ? vinculosPopup : null;
     let itensVinculo: { sku: string; pecasPorUnidade: number }[] = [];
     let removerSkus: string[] = [];
     let adicionarSkus: { sku: string; pecasPorUnidade: number }[] = [];
@@ -1072,7 +1075,7 @@ async function pesquisarSkuVinculo(q: string) {
         setConfirmarImpressao({ ...c, erro: "Quantidade por SKU precisa ser maior que 0." });
         return;
       }
-      if (itensVinculo.length === 0) {
+      if (vp.itens.length > 0 && itensVinculo.length === 0) {
         setConfirmarImpressao({ ...c, erro: "Pelo menos um SKU precisa usar esta placa." });
         return;
       }
@@ -1082,7 +1085,7 @@ async function pesquisarSkuVinculo(q: string) {
       }
     }
     setConfirmarImpressao({ ...c, erro: null, salvando: true });
-    if (vp) {
+    if (vp && vp.itens.length > 0) {
       try {
         const rvp = await fetch("/api/placas/" + c.placaId + "/vinculos", {
           method: "POST",
@@ -2015,7 +2018,7 @@ async function corrigirTempo() {
                   className="w-14 rounded border border-gray-300 px-2 py-1 text-right" />min
               </span>
             </div>
-            {vinculosPopup && vinculosPopup.placaId === confirmarImpressao.placaId && !vinculosPopup.confirmado && vinculosPopup.itens.length > 0 && (
+            {vinculosPopup && vinculosPopup.placaId === confirmarImpressao.placaId && (
               <div className="mt-4 border-t border-gray-200 pt-3">
                 <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-500">
                   {"Esta placa alimenta " + vinculosPopup.itens.length + " SKU(s)"}
