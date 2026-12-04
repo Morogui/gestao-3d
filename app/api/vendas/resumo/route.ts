@@ -124,5 +124,45 @@ export async function GET(request: NextRequest) {
     janela(semanaIni, hoje),
     janela(mesIni, hoje),
   ]);
-  return NextResponse.json({ plataforma, periodo, semana, mes });
+  // Projeção do mês corrente pelo ritmo de vendas (receita efetiva).
+  const [yy, mm, dd] = hoje.split("-").map(Number);
+  const diasNoMes = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  const diasRestantes = diasNoMes - dd;
+  const soma = (ini: string, fimD: string) => {
+    const s = margens.filter((x) => x.dia >= ini && x.dia <= fimD);
+    return {
+      fat: s.reduce((a, x) => a + x.m.order.totalAmount, 0),
+      ped: s.length,
+    };
+  };
+  const hojeV = soma(hoje, hoje);
+  const completos = dd - 1;
+  const ateOntem = completos > 0 ? soma(mesIni, diasAtras(hoje, 1)) : { fat: 0, ped: 0 };
+  const sem = soma(semanaIni, diasAtras(hoje, 1)); // até 6 dias fechados
+  const nSem = 6;
+  function cenario(ritmoFat: number, ritmoPed: number) {
+    const fat = ateOntem.fat + Math.max(hojeV.fat, ritmoFat) + ritmoFat * diasRestantes;
+    const ped = ateOntem.ped + Math.max(hojeV.ped, ritmoPed) + ritmoPed * diasRestantes;
+    return {
+      ritmoDia: ritmoFat,
+      pedidosDia: ritmoPed,
+      faturamento: fat,
+      pedidos: ped,
+      margem: (mes.margemPct / 100) * fat,
+    };
+  }
+  const ritmoMesFat = completos > 0 ? ateOntem.fat / completos : hojeV.fat;
+  const ritmoMesPed = completos > 0 ? ateOntem.ped / completos : hojeV.ped;
+  const projecao = {
+    diasNoMes,
+    diaAtual: dd,
+    diasRestantes,
+    diasFechados: completos,
+    faturamentoAteAgora: mes.faturamento,
+    pedidosAteAgora: mes.pedidos,
+    margemPct: mes.margemPct,
+    ritmoMes: cenario(ritmoMesFat, ritmoMesPed),
+    ritmo7: cenario(sem.fat / nSem, sem.ped / nSem),
+  };
+  return NextResponse.json({ plataforma, periodo, semana, mes, projecao });
 }
