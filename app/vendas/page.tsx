@@ -959,6 +959,9 @@ export default async function VendasPage({
           </a>
         </div>
       )}
+      <details className="rounded-lg border border-gray-200 bg-white p-3">
+        <summary className="cursor-pointer select-none text-xs font-medium text-gray-500 hover:text-gray-700">Comparativos de vendas (dia anterior, semana, mês)</summary>
+        <div className="mt-3 flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <ResumoCard
           label={`Vendas em ${rotuloPeriodo}`}
@@ -993,6 +996,11 @@ export default async function VendasPage({
         <ResumoCard label="Vendas na semana (últimos 7 dias)" pedidos={resumoSemana.pedidos} itensVendidos={resumoSemana.itensVendidos} faturamento={resumoSemana.faturamento} />
         <ResumoCard label="Vendas no mês" pedidos={resumoMes.pedidos} itensVendidos={resumoMes.itensVendidos} faturamento={resumoMes.faturamento} />
       </div>
+        </div>
+      </details>
+      <details className="rounded-lg border border-gray-200 bg-white p-3">
+        <summary className="cursor-pointer select-none text-xs font-medium text-gray-500 hover:text-gray-700">Recordes e mais vendidos</summary>
+        <div className="mt-3 flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <RecordeDiaCard label="Recorde do mês (melhor dia)" melhorDia={melhorDiaMes} />
         <TopProdutosCardToggle
@@ -1013,25 +1021,6 @@ export default async function VendasPage({
           </div>
         )}
       </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <MargemCard
-          label={`Margem real em ${rotuloPeriodo}`}
-          margemTotal={margemTotalSelecionado}
-          faturamento={resumoSelecionado.faturamento}
-          pedidosParciais={pedidosParciaisSelecionado}
-        />
-        <ModalidadesEnvioCard
-          label={`Modalidade de envio — ${rotuloPeriodo}`}
-          full={modalidadesSelecionado.full}
-          flex={modalidadesSelecionado.flex}
-          envioProprio={modalidadesSelecionado.envioProprio}
-        />
-        <AdsInvestimentoCard
-          label={`Investimento em Ads — ${rotuloPeriodo}`}
-          ml={adsRangeSelecionado.ml}
-          shopee={adsRangeSelecionado.shopee}
-        />
-      </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <TopProdutosCardToggle
           periodo="últimos 7 dias"
@@ -1048,6 +1037,32 @@ export default async function VendasPage({
           mostrarToggle={mostrarPlataforma}
         />
       </div>
+        </div>
+      </details>
+      <details className="rounded-lg border border-gray-200 bg-white p-3">
+        <summary className="cursor-pointer select-none text-xs font-medium text-gray-500 hover:text-gray-700">Envio, Ads e margem antes de Ads</summary>
+        <div className="mt-3 flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <MargemCard
+          label={`Margem antes de Ads/afiliado — ${rotuloPeriodo}`}
+          margemTotal={margemTotalSelecionado}
+          faturamento={resumoSelecionado.faturamento}
+          pedidosParciais={pedidosParciaisSelecionado}
+        />
+        <ModalidadesEnvioCard
+          label={`Modalidade de envio — ${rotuloPeriodo}`}
+          full={modalidadesSelecionado.full}
+          flex={modalidadesSelecionado.flex}
+          envioProprio={modalidadesSelecionado.envioProprio}
+        />
+        <AdsInvestimentoCard
+          label={`Investimento em Ads — ${rotuloPeriodo}`}
+          ml={adsRangeSelecionado.ml}
+          shopee={adsRangeSelecionado.shopee}
+        />
+      </div>
+        </div>
+      </details>
     </div>
   );
 
