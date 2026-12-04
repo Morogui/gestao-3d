@@ -27,8 +27,17 @@ interface Janela {
   ticketMedio: number;
   margemAntesAds: number;
   ads: number;
+  // true = nenhum Ads lançado no período; usamos a estimativa (% da Precificação)
+  adsEstimado: boolean;
+  // Afiliado Shopee estimado (% da Precificação) — a API não traz por pedido
+  afiliado: number;
   margemLiquida: number;
+  // Margem sobre a receita efetiva (vendas válidas, sem cancelados/devolvidos)
   margemPct: number;
+  // Margem sobre o bruto (efetiva + cancelados/devolvidos)
+  faturamentoBruto: number;
+  cancelados: number;
+  margemPctBruto: number;
   pedidosParciais: number;
 }
 
@@ -68,6 +77,10 @@ export async function GET(request: NextRequest) {
   const margens = orders
     .filter(pedidoFoiVendido)
     .map((o) => ({ dia: diaSP(o.dateCreated), m: calcularMargemPedido(o, custoPorSku, config) }));
+  // Cancelados/devolvidos: entram só no bruto (segunda linha da margem).
+  const cancelados = orders
+    .filter((o) => !pedidoFoiVendido(o))
+    .map((o) => ({ dia: diaSP(o.dateCreated), total: o.totalAmount }));
 
   async function janela(ini: string, fimJ: string): Promise<Janela> {
     const sel = margens.filter((x) => x.dia >= ini && x.dia <= fimJ);
@@ -75,8 +88,17 @@ export async function GET(request: NextRequest) {
     const itens = sel.reduce((s, x) => s + x.m.order.items.reduce((a, i) => a + i.quantity, 0), 0);
     const margemAntesAds = sel.reduce((s, x) => s + x.m.margemReal, 0);
     const adsR = await getAdsInvestimentoRange(ini, fimJ);
-    const ads = (adsML ? adsR.ml : 0) + (adsShopee ? adsR.shopee : 0);
-    const margemLiquida = margemAntesAds - ads;
+    const adsReal = (adsML ? adsR.ml : 0) + (adsShopee ? adsR.shopee : 0);
+    // Sem lançamento de Ads no período: usa a estimativa por % (Precificação),
+    // senão a margem fica inflada. Com lançamento, usa o valor real.
+    const adsEstimado = adsReal <= 0;
+    const ads = adsEstimado ? sel.reduce((s, x) => s + x.m.adsEstimado, 0) : adsReal;
+    const afiliado = sel.reduce((s, x) => s + x.m.afiliadoEstimado, 0);
+    const margemLiquida = margemAntesAds - ads - afiliado;
+    const canc = cancelados
+      .filter((x) => x.dia >= ini && x.dia <= fimJ)
+      .reduce((s, x) => s + x.total, 0);
+    const bruto = faturamento + canc;
     return {
       de: ini,
       ate: fimJ,
@@ -86,8 +108,13 @@ export async function GET(request: NextRequest) {
       ticketMedio: sel.length ? faturamento / sel.length : 0,
       margemAntesAds,
       ads,
+      adsEstimado,
+      afiliado,
       margemLiquida,
       margemPct: faturamento > 0 ? (margemLiquida / faturamento) * 100 : 0,
+      faturamentoBruto: bruto,
+      cancelados: canc,
+      margemPctBruto: bruto > 0 ? (margemLiquida / bruto) * 100 : 0,
       pedidosParciais: sel.filter((x) => x.m.itensSemCusto.length > 0).length,
     };
   }
