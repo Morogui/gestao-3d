@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
     const naSemana = dia >= semanaIni && dia <= hoje;
     const noMes = dia >= mesIni && dia <= hoje;
     for (const it of o.items) {
-      const sku = (it.sku || "").trim();
+      const sku = ((it.hasCustomSku ? it.sku : it.sellerSku) || it.sku || "").trim();
       if (!sku) continue;
       if (!sku.toLowerCase().includes(termo) && !String(it.itemId || "").toLowerCase().includes(termo)) continue;
       const chave = sku;
