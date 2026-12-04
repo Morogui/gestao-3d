@@ -153,31 +153,34 @@ export async function getCustoPorSku(): Promise<Map<string, CustoSkuInfo>> {
   // Fallback (2026-12-04): SKUs de variação (cor, com/sem parafuso, kits) e
   // SKUs "MLB..." existem só em sku_placa (placa + peças por unidade), não
   // em produtos.sku. Calcula o custo por SKU somando, por componente, o
-  // custo unitário do produto ligado à placa × peças por unidade.
+  // custo unitário da placa (peso/tempo/peças por placa) × peças por unidade.
   // Em try/catch: se algo falhar, mantém o mapa original.
   try {
-    const comPlaca = (await sql`
-      SELECT id, nome, placa_id, peso_placa_g, tempo_placa_h, pecas_na_placa
-      FROM produtos
-      WHERE placa_id IS NOT NULL
-      ORDER BY id ASC
-    `) as Array<ProdutoRow & { placa_id: number }>;
+    const placasRows = (await sql`
+      SELECT id, peso_placa_gramas, tempo_placa_horas, pecas_por_placa
+      FROM placas
+    `) as Array<{
+      id: number;
+      peso_placa_gramas: string | null;
+      tempo_placa_horas: string | null;
+      pecas_por_placa: string | null;
+    }>;
     const custoPorPlaca = new Map<number, { custo: number; peso: number }>();
-    for (const p of comPlaca) {
-      if (custoPorPlaca.has(Number(p.placa_id))) continue;
-      const pecas = Number(p.pecas_na_placa) || 0;
-      if (pecas <= 0) continue;
+    for (const p of placasRows) {
+      const pecas = Number(p.pecas_por_placa) || 0;
+      const pesoG = Number(p.peso_placa_gramas) || 0;
+      if (pecas <= 0 || pesoG <= 0) continue;
       const c = calcularCusto(
         {
-          pesoPlacaG: Number(p.peso_placa_g),
-          tempoPlacaH: Number(p.tempo_placa_h),
+          pesoPlacaG: pesoG,
+          tempoPlacaH: Number(p.tempo_placa_horas) || 0,
           pecasNaPlaca: pecas,
         },
         params
       );
-      custoPorPlaca.set(Number(p.placa_id), {
+      custoPorPlaca.set(Number(p.id), {
         custo: c.custoUnitario,
-        peso: Number(p.peso_placa_g) / pecas / 1000,
+        peso: pesoG / pecas / 1000,
       });
     }
     const links = (await sql`
