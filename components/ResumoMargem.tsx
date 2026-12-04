@@ -12,8 +12,13 @@ interface Janela {
   ticketMedio: number;
   margemAntesAds: number;
   ads: number;
+  adsEstimado: boolean;
+  afiliado: number;
   margemLiquida: number;
   margemPct: number;
+  faturamentoBruto: number;
+  cancelados: number;
+  margemPctBruto: number;
   pedidosParciais: number;
 }
 
@@ -31,16 +36,24 @@ function Cartao({ titulo, j }: { titulo: string; j: Janela }) {
   return (
     <div className="rounded-lg border border-green-200 bg-green-50 p-4">
       <p className="text-xs text-green-700">{titulo}</p>
-      <p className="valor-sensivel text-xl font-semibold text-gray-900">{j.margemPct.toFixed(1)}%</p>
+      <p className="valor-sensivel text-xl font-semibold text-gray-900">
+        {j.margemPct.toFixed(1)}% <span className="text-xs font-normal text-gray-500">s/ receita efetiva</span>
+      </p>
+      <p className="valor-sensivel text-sm text-gray-700">
+        {j.margemPctBruto.toFixed(1)}% <span className="text-xs text-gray-500">s/ bruto ({brl(j.faturamentoBruto)})</span>
+      </p>
       <p className="valor-sensivel text-sm font-medium text-green-700">{brl(j.margemLiquida)} de margem</p>
       <p className="valor-sensivel mt-1 text-xs text-gray-600">
         Ticket médio: <span className="font-semibold">{brl(j.ticketMedio)}</span>
       </p>
       <p className="valor-sensivel text-[11px] text-gray-500">
-        {j.pedidos} pedido(s) · {brl(j.faturamento)} vendido
+        {j.pedidos} pedido(s) · {brl(j.faturamento)} receita efetiva · {brl(j.cancelados)} cancelado/devolvido
       </p>
       <p className="valor-sensivel mt-1 border-t border-green-200 pt-1 text-[11px] text-gray-500">
-        Antes dos Ads: {brl(j.margemAntesAds)} · Ads: {brl(j.ads)}
+        Antes de Ads/afiliado: {brl(j.margemAntesAds)}
+      </p>
+      <p className="valor-sensivel text-[11px] text-gray-500">
+        Ads: {brl(j.ads)} {j.adsEstimado ? "(estimado — sem lançamento)" : "(lançado)"} · Afiliado: {brl(j.afiliado)} (est.)
       </p>
       {j.pedidosParciais > 0 && (
         <p className="valor-sensivel text-[11px] text-amber-600">
@@ -89,7 +102,7 @@ export default function ResumoMargem() {
   return (
     <div className="mb-4">
       <p className="mb-2 text-xs font-semibold uppercase text-gray-500">
-        Margem líquida (já descontando Ads) e ticket médio
+        Margem líquida (receita efetiva, descontando Ads e afiliado) e ticket médio
       </p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Cartao titulo={`Período selecionado (${rotulo})`} j={resp.periodo} />
