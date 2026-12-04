@@ -102,7 +102,13 @@ export type OrdersResult =
   | { connected: true; error: false; orders: OrderSummary[] };
 
 interface MLOrderItem {
-  item?: { id?: string; title?: string; seller_custom_field?: string; seller_sku?: string };
+  item?: {
+    id?: string;
+    title?: string;
+    seller_custom_field?: string;
+    seller_sku?: string;
+    variation_id?: number | string | null;
+  };
   quantity?: number;
   sale_fee?: number;
 }
@@ -123,6 +129,30 @@ interface MLItemDetail {
   secure_thumbnail?: string;
   seller_custom_field?: string;
   pictures?: { secure_url?: string; url?: string }[];
+  // SKU também pode estar só no atributo SELLER_SKU (do item ou da variação).
+  attributes?: { id?: string; value_name?: string | null }[];
+  variations?: {
+    id?: number | string;
+    seller_custom_field?: string | null;
+    attributes?: { id?: string; value_name?: string | null }[];
+  }[];
+}
+
+// SKU "real" do item do pedido: seller_sku do pedido; senão o atributo
+// SELLER_SKU / seller_custom_field da variação comprada; senão o do item.
+function skuDaVariacao(
+  detail: MLItemDetail | undefined,
+  variationId: number | string | null | undefined
+): string {
+  if (!detail) return "";
+  const attrSku = (attrs?: { id?: string; value_name?: string | null }[]) =>
+    (attrs ?? []).find((a) => a.id === "SELLER_SKU")?.value_name?.trim() || "";
+  if (variationId != null && variationId !== "") {
+    const v = (detail.variations ?? []).find((x) => String(x.id) === String(variationId));
+    const sv = (v?.seller_custom_field || "").trim() || attrSku(v?.attributes);
+    if (sv) return sv;
+  }
+  return (detail.seller_custom_field || "").trim() || attrSku(detail.attributes);
 }
 
 function toHttps(url: string | undefined | null): string | null {
@@ -456,7 +486,8 @@ async function fetchOrdersInRangeAuth(
         const detail = oi.item?.id ? itemDetails.get(oi.item.id) : undefined;
         const customSku =
           oi.item?.seller_custom_field || detail?.seller_custom_field || "";
-        const sellerSku = (oi.item?.seller_sku || "").trim();
+        const sellerSku =
+          (oi.item?.seller_sku || "").trim() || skuDaVariacao(detail, oi.item?.variation_id);
         const thumbnail = pickThumbnail(detail);
         let photoDebug: string | undefined;
         if (!thumbnail) {
