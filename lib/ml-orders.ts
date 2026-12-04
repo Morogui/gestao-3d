@@ -11,6 +11,12 @@ export interface OrderItemSummary {
   // false = a ML não tem SKU cadastrado nesse anúncio e o valor mostrado é
   // o ID do item (MLBxxxx), só como referência.
   hasCustomSku: boolean;
+  // 2026-12-04: SKU da VARIAÇÃO (order_items[].item.seller_sku). Anúncios
+  // com variação não têm seller_custom_field no item, mas o pedido traz o
+  // SKU da variação aqui. Usado só pra achar o custo na margem real e na
+  // busca de SKU — NÃO muda sku/hasCustomSku, pra não mexer no casamento
+  // de estoque/demanda que já funciona.
+  sellerSku?: string;
   thumbnail: string | null;
   // DEBUG temporário — motivo de não ter foto, pra diagnosticar com o
   // usuário. Remover quando o problema da foto estiver resolvido.
@@ -96,7 +102,7 @@ export type OrdersResult =
   | { connected: true; error: false; orders: OrderSummary[] };
 
 interface MLOrderItem {
-  item?: { id?: string; title?: string; seller_custom_field?: string };
+  item?: { id?: string; title?: string; seller_custom_field?: string; seller_sku?: string };
   quantity?: number;
   sale_fee?: number;
 }
@@ -450,6 +456,7 @@ async function fetchOrdersInRangeAuth(
         const detail = oi.item?.id ? itemDetails.get(oi.item.id) : undefined;
         const customSku =
           oi.item?.seller_custom_field || detail?.seller_custom_field || "";
+        const sellerSku = (oi.item?.seller_sku || "").trim();
         const thumbnail = pickThumbnail(detail);
         let photoDebug: string | undefined;
         if (!thumbnail) {
@@ -466,6 +473,7 @@ async function fetchOrdersInRangeAuth(
           quantity: oi.quantity ?? 1,
           sku: customSku || oi.item?.id || "—",
           hasCustomSku: Boolean(customSku),
+          sellerSku: sellerSku || undefined,
           thumbnail,
           photoDebug,
         };

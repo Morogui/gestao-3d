@@ -5,25 +5,33 @@
 // venda. Pedido do Guilherme em 2026-09-08.
 //
 // 2026-11-13 (pedido do Guilherme):
-//   - Tarifa de venda REAL: quando o pedido ML traz order.saleFee
-//     (order_items[].sale_fee), usa esse valor em vez da estimativa por
-//     tabela (comissão % + tarifa por peso).
-//   - Reembolso do Flex ("Bônus por envio"): só existe em pedidos da
-//     modalidade FLEX. A API pública do ML NÃO traz esse valor por pedido
-//     (não está no pagamento, nem no faturamento, nem no custo do envio —
-//     só aparece como crédito solto "CASHBACK" no extrato do Mercado
-//     Pago, sem número de pedido). Por isso o bônus entra como ESTIMADO
-//     (FLEX_BONUS_ESTIMADO ou config.reembolsoFlexML, se preenchido) e a
-//     margem do pedido Flex é marcada com flexEstimado = true. Média real
-//     de outubro/2026: R$ 10,80 por pedido (104 créditos, R$ 1.125,81).
+// - Tarifa de venda REAL: quando o pedido ML traz order.saleFee
+//   (order_items[].sale_fee), usa esse valor em vez da estimativa por
+//   tabela (comissão % + tarifa por peso).
+// - Reembolso do Flex ("Bônus por envio"): só existe em pedidos da
+//   modalidade FLEX. A API pública do ML NÃO traz esse valor por pedido
+//   (não está no pagamento, nem no faturamento, nem no custo do envio —
+//   só aparece como crédito solto "CASHBACK" no extrato do Mercado
+//   Pago, sem número de pedido). Por isso o bônus entra como ESTIMADO
+//   (FLEX_BONUS_ESTIMADO ou config.reembolsoFlexML, se preenchido) e a
+//   margem do pedido Flex é marcada com flexEstimado = true. Média real
+//   de outubro/2026: R$ 10,80 por pedido (104 créditos, R$ 1.125,81).
+//
+// 2026-12-04 (pedido do Guilherme: "margem o mais próximo possível da
+// real"): o custo do produto agora também é achado pelo SKU da VARIAÇÃO
+// do pedido ML (item.sellerSku). Antes, anúncio com variação não tinha
+// seller_custom_field e quase todo pedido ML caía em "sem custo" (margem
+// parcial e inflada, porque o custo entrava como zero).
 //
 // O que este arquivo NÃO tenta resolver:
-//   - Custo real do Full no ML (CUSTO_FULL_ML = 0 até levantar o valor).
-//   - Ads/Afiliado por pedido individual: a API de pedidos não diz se UM
-//     pedido veio de anúncio. A margem "real" NÃO desconta Ads/Afiliado;
-//     vai junto um segundo número "com Ads/Afiliado (estimado)".
-//   - Custo de produção de kit/composto sem SKU calculado: o item entra
-//     em `itensSemCusto` e a margem do pedido fica parcial.
+// - Custo real do Full no ML (CUSTO_FULL_ML = 0 até levantar o valor).
+// - Ads/Afiliado por pedido individual: a API de pedidos não diz se UM
+//   pedido veio de anúncio. A margem "real" NÃO desconta Ads/Afiliado;
+//   vai junto um segundo número "com Ads/Afiliado (estimado)". O
+//   investimento REAL em Ads do período é descontado no resumo da aba
+//   Vendas (app/api/vendas/resumo).
+// - Custo de produção de kit/composto sem SKU calculado: o item entra
+//   em `itensSemCusto` e a margem do pedido fica parcial.
 
 import { sql } from "./db";
 import { DEFAULT_PARAMS, GlobalParams, calcularCusto } from "./custo";
@@ -194,6 +202,13 @@ export interface MargemPedido {
   custoFlex: number;
 }
 
+// SKU que identifica o item do pedido pra buscar o custo: o SKU do
+// anúncio (seller_custom_field) ou, na falta dele, o SKU da variação.
+function skuDoItem(item: OrderSummary["items"][number]): string {
+  if (item.hasCustomSku && item.sku) return item.sku;
+  return item.sellerSku ?? "";
+}
+
 // Margem real de UM pedido já vendido (passar só pedidos filtrados por
 // pedidoFoiVendido). Itens sem SKU cadastrado entram em `itensSemCusto`
 // e deixam a margem do pedido marcada como parcial.
@@ -207,7 +222,8 @@ export function calcularMargemPedido(
   const itensSemCusto: string[] = [];
 
   for (const item of order.items) {
-    const info = item.hasCustomSku ? custoPorSku.get(item.sku) : undefined;
+    const skuBusca = skuDoItem(item);
+    const info = skuBusca ? custoPorSku.get(skuBusca) : undefined;
     if (info) {
       custoProdutoTotal += info.custoUnitario * item.quantity;
       pesoTotalKg += info.pesoEnvioKg * item.quantity;
