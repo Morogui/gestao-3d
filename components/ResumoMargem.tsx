@@ -62,19 +62,22 @@ function Kpi({
   label,
   valor,
   sub,
-  destaque,
+  tom,
   selo,
 }: {
   label: string;
   valor: string;
   sub?: string;
-  destaque?: boolean;
+  tom?: "bom" | "atencao" | "ruim";
   selo?: { texto: string; titulo: string };
 }) {
+  // verde = bom, amarelo = atenção, vermelho = ruim
+  const cor =
+    tom === "bom" ? "text-green-500" : tom === "atencao" ? "text-yellow-500" : tom === "ruim" ? "text-red-500" : "text-gray-900";
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-gray-500">{label}</p>
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
         {selo && (
           <span
             title={selo.titulo}
@@ -84,11 +87,7 @@ function Kpi({
           </span>
         )}
       </div>
-      <p
-        className={`valor-sensivel mt-1 text-2xl font-semibold ${
-          destaque ? "text-emerald-600" : "text-gray-900"
-        }`}
-      >
+      <p className={`valor-sensivel mt-1 text-2xl font-semibold tracking-tight ${cor}`}>
         {valor}
       </p>
       {sub && <p className="valor-sensivel mt-0.5 text-xs text-gray-500">{sub}</p>}
@@ -126,7 +125,7 @@ function Cenarios({ p }: { p: Projecao }) {
         </p>
       </div>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded bg-gray-100">
-        <div className="h-1.5 rounded bg-orange-500" style={{ width: `${progresso}%` }} />
+        <div className="h-1.5 rounded bg-yellow-400" style={{ width: `${progresso}%` }} />
       </div>
       <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
@@ -228,7 +227,7 @@ export default function ResumoMargem() {
           label="Margem líquida"
           valor={pct(j.margemPct)}
           sub={`${brl(j.margemLiquida)} · ${pct(j.margemPctBruto)} s/ bruto`}
-          destaque
+          tom={j.margemPct >= 33 ? "bom" : j.margemPct >= 20 ? "atencao" : "ruim"}
           selo={
             selos.length > 0
               ? { texto: "estimada", titulo: selos.join(" · ") }
@@ -243,7 +242,10 @@ export default function ResumoMargem() {
         </summary>
         <div className="mt-2 max-w-md rounded-lg border border-gray-200 bg-white px-4 py-2">
           <Linha k="Faturamento bruto" v={brl(j.faturamentoBruto)} />
-          <Linha k="Cancelado / devolvido" v={brl(j.cancelados)} />
+          <div className="flex items-center justify-between gap-4 py-1 text-xs">
+            <span className="text-gray-500">Cancelado / devolvido</span>
+            <span className="valor-sensivel font-medium text-red-500">{brl(j.cancelados)}</span>
+          </div>
           <Linha k="Receita efetiva" v={brl(j.faturamento)} />
           <div className="my-1 border-t border-gray-100" />
           <Linha k="Margem antes de Ads/afiliado" v={brl(j.margemAntesAds)} />

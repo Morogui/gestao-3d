@@ -4,11 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-// Menu agrupado (pedido do Guilherme em 2026-12-04: "interface muito
-// poluida"). Itens soltos continuam sendo links diretos; grupos com mais de
-// uma aba abrem um submenu. Painel master de clientes (/admin/clientes) so
-// aparece aqui na Morolar (middleware.ts exige g3d_session); ClienteChrome.tsx
-// e um componente separado e nunca mostra esse link.
+// Menu agrupado e moderno (pedido do Guilherme em 2026-12-04). Itens soltos
+// sao links diretos; grupos com mais de uma aba abrem um submenu. O painel
+// master de clientes (/admin/clientes) so aparece na Morolar (middleware.ts
+// exige g3d_session); ClienteChrome.tsx e um componente separado.
+// Estilos: classes .nav-pill / .nav-menu em app/globals.css.
 type Item = { href: string; label: string };
 type Entrada = Item | { label: string; itens: Item[] };
 
@@ -41,16 +41,11 @@ const MENU: Entrada[] = [
   { href: "/admin/clientes", label: "Clientes" },
 ];
 
-const base = "px-3 py-2 text-sm font-medium rounded-t-md border-b-2 transition-colors";
-const ativa = "border-orange-500 text-orange-600 bg-white";
-const inativa = "border-transparent text-gray-500 hover:text-gray-800";
-
 export default function TabsNav() {
   const pathname = usePathname() ?? "";
   const [aberto, setAberto] = useState<string | null>(null);
   const raiz = useRef<HTMLElement>(null);
 
-  // Fecha o submenu ao trocar de pagina ou clicar fora.
   useEffect(() => {
     setAberto(null);
   }, [pathname]);
@@ -58,46 +53,53 @@ export default function TabsNav() {
     const fora = (e: MouseEvent) => {
       if (raiz.current && !raiz.current.contains(e.target as Node)) setAberto(null);
     };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setAberto(null);
     document.addEventListener("mousedown", fora);
-    return () => document.removeEventListener("mousedown", fora);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", fora);
+      document.removeEventListener("keydown", esc);
+    };
   }, []);
 
   return (
-    <nav ref={raiz} className="flex flex-wrap gap-1 border-b border-gray-200">
+    <nav ref={raiz} className="flex flex-wrap items-center gap-1">
       {MENU.map((e) => {
         if ("href" in e) {
           const on = pathname.startsWith(e.href);
           return (
-            <Link key={e.href} href={e.href} className={`${base} ${on ? ativa : inativa}`}>
+            <Link key={e.href} href={e.href} data-active={on} className="nav-pill">
               {e.label}
             </Link>
           );
         }
         const on = e.itens.some((i) => pathname.startsWith(i.href));
         const atual = e.itens.find((i) => pathname.startsWith(i.href));
+        const aberta = aberto === e.label;
         return (
           <div key={e.label} className="relative">
             <button
               type="button"
-              onClick={() => setAberto(aberto === e.label ? null : e.label)}
-              className={`${base} ${on ? ativa : inativa}`}
-              aria-expanded={aberto === e.label}
+              onClick={() => setAberto(aberta ? null : e.label)}
+              data-active={on}
+              aria-expanded={aberta}
+              className="nav-pill"
             >
               {on && atual && atual.label !== e.label ? `${e.label} · ${atual.label}` : e.label}
-              <span className="ml-1 text-[10px] opacity-60">▾</span>
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 10 10"
+                className={`opacity-60 transition-transform ${aberta ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              >
+                <path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
             </button>
-            {aberto === e.label && (
-              <div className="absolute left-0 top-full z-20 mt-1 min-w-[160px] rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+            {aberta && (
+              <div className="nav-menu">
                 {e.itens.map((i) => (
-                  <Link
-                    key={i.href}
-                    href={i.href}
-                    className={`block px-4 py-2 text-sm ${
-                      pathname.startsWith(i.href)
-                        ? "font-medium text-orange-600"
-                        : "text-gray-700 hover:bg-gray-50"
-                    }`}
-                  >
+                  <Link key={i.href} href={i.href} data-active={pathname.startsWith(i.href)}>
                     {i.label}
                   </Link>
                 ))}
