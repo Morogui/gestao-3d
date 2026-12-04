@@ -22,7 +22,28 @@ interface Janela {
   pedidosParciais: number;
 }
 
+interface Cenario {
+  ritmoDia: number;
+  pedidosDia: number;
+  faturamento: number;
+  pedidos: number;
+  margem: number;
+}
+
+interface Projecao {
+  diasNoMes: number;
+  diaAtual: number;
+  diasRestantes: number;
+  diasFechados: number;
+  faturamentoAteAgora: number;
+  pedidosAteAgora: number;
+  margemPct: number;
+  ritmoMes: Cenario;
+  ritmo7: Cenario;
+}
+
 interface Resp {
+  projecao?: Projecao;
   periodo: Janela;
   semana: Janela;
   mes: Janela;
@@ -60,6 +81,28 @@ function Cartao({ titulo, j }: { titulo: string; j: Janela }) {
           {j.pedidosParciais} pedido(s) com item sem custo cadastrado (margem parcial)
         </p>
       )}
+    </div>
+  );
+}
+
+function CartaoProjecao({ titulo, sub, c, atual }: { titulo: string; sub: string; c: Cenario; atual: number }) {
+  const pct = c.faturamento > 0 ? Math.min(100, (atual / c.faturamento) * 100) : 0;
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
+      <p className="text-xs text-blue-700">{titulo}</p>
+      <p className="valor-sensivel text-xl font-semibold text-gray-900">{brl(c.faturamento)}</p>
+      <p className="valor-sensivel text-sm text-gray-700">
+        ~{Math.round(c.pedidos)} pedidos · margem {brl(c.margem)}
+      </p>
+      <div className="mt-2 h-2 w-full overflow-hidden rounded bg-blue-100">
+        <div className="h-2 bg-blue-500" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="valor-sensivel mt-1 text-[11px] text-gray-500">
+        {pct.toFixed(0)}% já realizado ({brl(atual)})
+      </p>
+      <p className="valor-sensivel text-[11px] text-gray-500">
+        {sub}: {brl(c.ritmoDia)}/dia · {c.pedidosDia.toFixed(1)} pedidos/dia
+      </p>
     </div>
   );
 }
@@ -109,6 +152,32 @@ export default function ResumoMargem() {
         <Cartao titulo="Últimos 7 dias" j={resp.semana} />
         <Cartao titulo="Mês" j={resp.mes} />
       </div>
+      {resp.projecao && (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-semibold uppercase text-gray-500">
+            Projeção do mês — dia {resp.projecao.diaAtual} de {resp.projecao.diasNoMes} (receita efetiva, margem{" "}
+            {resp.projecao.margemPct.toFixed(1)}%)
+          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <CartaoProjecao
+              titulo="No ritmo do mês"
+              sub={`Média de ${resp.projecao.diasFechados} dia(s) fechado(s)`}
+              c={resp.projecao.ritmoMes}
+              atual={resp.projecao.faturamentoAteAgora}
+            />
+            <CartaoProjecao
+              titulo="No ritmo dos últimos 6 dias"
+              sub="Média recente"
+              c={resp.projecao.ritmo7}
+              atual={resp.projecao.faturamentoAteAgora}
+            />
+          </div>
+          <p className="mt-1 text-[11px] text-gray-400">
+            Projeção linear: realizado + ritmo diário × dias restantes. Não considera sazonalidade (Natal, datas
+            promocionais) nem mudanças de Ads.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
