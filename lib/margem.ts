@@ -149,6 +149,67 @@ export async function getCustoPorSku(): Promise<Map<string, CustoSkuInfo>> {
       pesoEnvioKg,
     });
   }
+
+  // Fallback (2026-12-04): SKUs de variação (cor, com/sem parafuso, kits) e
+  // SKUs "MLB..." existem só em sku_placa (placa + peças por unidade), não
+  // em produtos.sku. Calcula o custo por SKU somando, por componente, o
+  // custo unitário do produto ligado à placa × peças por unidade.
+  // Em try/catch: se algo falhar, mantém o mapa original.
+  try {
+    const comPlaca = (await sql`
+      SELECT id, nome, placa_id, peso_placa_g, tempo_placa_h, pecas_na_placa
+      FROM produtos
+      WHERE placa_id IS NOT NULL
+      ORDER BY id ASC
+    `) as Array<ProdutoRow & { placa_id: number }>;
+    const custoPorPlaca = new Map<number, { custo: number; peso: number }>();
+    for (const p of comPlaca) {
+      if (custoPorPlaca.has(Number(p.placa_id))) continue;
+      const pecas = Number(p.pecas_na_placa) || 0;
+      if (pecas <= 0) continue;
+      const c = calcularCusto(
+        {
+          pesoPlacaG: Number(p.peso_placa_g),
+          tempoPlacaH: Number(p.tempo_placa_h),
+          pecasNaPlaca: pecas,
+        },
+        params
+      );
+      custoPorPlaca.set(Number(p.placa_id), {
+        custo: c.custoUnitario,
+        peso: Number(p.peso_placa_g) / pecas / 1000,
+      });
+    }
+    const links = (await sql`
+      SELECT sku, placa_id, pecas_por_unidade FROM sku_placa
+    `) as Array<{ sku: string; placa_id: number; pecas_por_unidade: string }>;
+    const porSku = new Map<string, Array<{ placa_id: number; n: number }>>();
+    for (const l of links) {
+      const arr = porSku.get(l.sku) ?? [];
+      arr.push({ placa_id: Number(l.placa_id), n: Number(l.pecas_por_unidade) || 1 });
+      porSku.set(l.sku, arr);
+    }
+    for (const [sku, comps] of porSku) {
+      if (mapa.has(sku)) continue;
+      let custo = 0;
+      let peso = 0;
+      let ok = true;
+      for (const c of comps) {
+        const info = custoPorPlaca.get(c.placa_id);
+        if (!info) {
+          ok = false;
+          break;
+        }
+        custo += info.custo * c.n;
+        peso += info.peso * c.n;
+      }
+      if (ok && comps.length) {
+        mapa.set(sku, { nome: sku, custoUnitario: custo, pesoEnvioKg: peso });
+      }
+    }
+  } catch {
+    // mantém só o mapa de produtos.sku
+  }
   return mapa;
 }
 
