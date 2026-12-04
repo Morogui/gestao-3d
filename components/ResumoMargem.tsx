@@ -50,65 +50,113 @@ interface Resp {
   error?: string;
 }
 
+type Aba = "periodo" | "semana" | "mes";
+
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const brl0 = (v: number) =>
+  v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+const pct = (v: number) => `${v.toFixed(1).replace(".", ",")}%`;
 const dia = (d: string) => d.split("-").reverse().join("/");
 
-function Cartao({ titulo, j }: { titulo: string; j: Janela }) {
+function Kpi({
+  label,
+  valor,
+  sub,
+  destaque,
+  selo,
+}: {
+  label: string;
+  valor: string;
+  sub?: string;
+  destaque?: boolean;
+  selo?: { texto: string; titulo: string };
+}) {
   return (
-    <div className="rounded-lg border border-green-200 bg-green-50 p-4">
-      <p className="text-xs text-green-700">{titulo}</p>
-      <p className="valor-sensivel text-xl font-semibold text-gray-900">
-        {j.margemPct.toFixed(1)}% <span className="text-xs font-normal text-gray-500">s/ receita efetiva</span>
-      </p>
-      <p className="valor-sensivel text-sm text-gray-700">
-        {j.margemPctBruto.toFixed(1)}% <span className="text-xs text-gray-500">s/ bruto ({brl(j.faturamentoBruto)})</span>
-      </p>
-      <p className="valor-sensivel text-sm font-medium text-green-700">{brl(j.margemLiquida)} de margem</p>
-      <p className="valor-sensivel mt-1 text-xs text-gray-600">
-        Ticket médio: <span className="font-semibold">{brl(j.ticketMedio)}</span>
-      </p>
-      <p className="valor-sensivel text-[11px] text-gray-500">
-        {j.pedidos} pedido(s) · {brl(j.faturamento)} receita efetiva · {brl(j.cancelados)} cancelado/devolvido
-      </p>
-      <p className="valor-sensivel mt-1 border-t border-green-200 pt-1 text-[11px] text-gray-500">
-        Antes de Ads/afiliado: {brl(j.margemAntesAds)}
-      </p>
-      <p className="valor-sensivel text-[11px] text-gray-500">
-        Ads: {brl(j.ads)} {j.adsEstimado ? "(estimado — sem lançamento)" : "(lançado)"} · Afiliado: {brl(j.afiliado)} (est.)
-      </p>
-      {j.pedidosParciais > 0 && (
-        <p className="valor-sensivel text-[11px] text-amber-600">
-          {j.pedidosParciais} pedido(s) com item sem custo cadastrado (margem parcial)
-        </p>
-      )}
-    </div>
-  );
-}
-
-function CartaoProjecao({ titulo, sub, c, atual }: { titulo: string; sub: string; c: Cenario; atual: number }) {
-  const pct = c.faturamento > 0 ? Math.min(100, (atual / c.faturamento) * 100) : 0;
-  return (
-    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
-      <p className="text-xs text-blue-700">{titulo}</p>
-      <p className="valor-sensivel text-xl font-semibold text-gray-900">{brl(c.faturamento)}</p>
-      <p className="valor-sensivel text-sm text-gray-700">
-        ~{Math.round(c.pedidos)} pedidos · margem {brl(c.margem)}
-      </p>
-      <div className="mt-2 h-2 w-full overflow-hidden rounded bg-blue-100">
-        <div className="h-2 bg-blue-500" style={{ width: `${pct}%` }} />
+    <div className="rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-gray-500">{label}</p>
+        {selo && (
+          <span
+            title={selo.titulo}
+            className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700"
+          >
+            {selo.texto}
+          </span>
+        )}
       </div>
-      <p className="valor-sensivel mt-1 text-[11px] text-gray-500">
-        {pct.toFixed(0)}% já realizado ({brl(atual)})
+      <p
+        className={`valor-sensivel mt-1 text-2xl font-semibold ${
+          destaque ? "text-emerald-600" : "text-gray-900"
+        }`}
+      >
+        {valor}
       </p>
-      <p className="valor-sensivel text-[11px] text-gray-500">
-        {sub}: {brl(c.ritmoDia)}/dia · {c.pedidosDia.toFixed(1)} pedidos/dia
-      </p>
+      {sub && <p className="valor-sensivel mt-0.5 text-xs text-gray-500">{sub}</p>}
     </div>
   );
 }
 
-// Margem e ticket médio do período selecionado, dos últimos 7 dias e do
-// mês — pedido do Guilherme em 2026-12-04. Lê o período e a plataforma da URL.
+function Linha({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-1 text-xs">
+      <span className="text-gray-500">{k}</span>
+      <span className="valor-sensivel font-medium text-gray-800">{v}</span>
+    </div>
+  );
+}
+
+function Cenarios({ p }: { p: Projecao }) {
+  const realizado = p.faturamentoAteAgora;
+  const base = p.ritmoMes.faturamento || 1;
+  const progresso = Math.min(100, (realizado / base) * 100);
+  return (
+    <div className="mt-4 rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+          Projeção do mês{" "}
+          <span
+            className="cursor-help normal-case text-gray-400"
+            title="Projeção linear: realizado + ritmo diário × dias restantes. Não considera sazonalidade (Natal, datas promocionais) nem mudanças de Ads."
+          >
+            (i)
+          </span>
+        </p>
+        <p className="valor-sensivel text-xs text-gray-500">
+          Dia {p.diaAtual} de {p.diasNoMes} · {brl0(realizado)} realizado ({progresso.toFixed(0)}%)
+        </p>
+      </div>
+      <div className="mt-2 h-1.5 w-full overflow-hidden rounded bg-gray-100">
+        <div className="h-1.5 rounded bg-orange-500" style={{ width: `${progresso}%` }} />
+      </div>
+      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <p className="text-xs text-gray-500">No ritmo do mês</p>
+          <p className="valor-sensivel text-xl font-semibold text-gray-900">
+            {brl0(p.ritmoMes.faturamento)}
+          </p>
+          <p className="valor-sensivel text-xs text-gray-500">
+            ~{Math.round(p.ritmoMes.pedidos)} pedidos · margem {brl0(p.ritmoMes.margem)} ·{" "}
+            {brl0(p.ritmoMes.ritmoDia)}/dia
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-gray-500">No ritmo dos últimos 6 dias</p>
+          <p className="valor-sensivel text-xl font-semibold text-gray-900">
+            {brl0(p.ritmo7.faturamento)}
+          </p>
+          <p className="valor-sensivel text-xs text-gray-500">
+            ~{Math.round(p.ritmo7.pedidos)} pedidos · margem {brl0(p.ritmo7.margem)} ·{" "}
+            {brl0(p.ritmo7.ritmoDia)}/dia
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Resumo de vendas da aba Vendas: 4 indicadores (faturamento, pedidos, ticket
+// médio, margem líquida) com abas Período/7 dias/Mês, detalhes recolhidos e
+// projeção do mês. Visual enxuto a pedido do Guilherme em 2026-12-04.
 export default function ResumoMargem() {
   const params = useSearchParams();
   const de = params.get("de") ?? "";
@@ -116,6 +164,7 @@ export default function ResumoMargem() {
   const plataforma = params.get("plataforma") ?? "";
   const [resp, setResp] = useState<Resp | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [aba, setAba] = useState<Aba>("periodo");
 
   useEffect(() => {
     let vivo = true;
@@ -138,46 +187,78 @@ export default function ResumoMargem() {
   }, [de, ate, plataforma]);
 
   if (erro) return <p className="mb-4 text-sm text-red-600">{erro}</p>;
-  if (!resp) return <p className="mb-4 text-xs text-gray-400">Calculando margem e ticket médio...</p>;
+  if (!resp) return <p className="mb-4 text-xs text-gray-400">Calculando resumo...</p>;
 
   const p = resp.periodo;
-  const rotulo = p.de === p.ate ? dia(p.de) : `${dia(p.de)} a ${dia(p.ate)}`;
+  const rotuloPeriodo = p.de === p.ate ? dia(p.de) : `${dia(p.de)} a ${dia(p.ate)}`;
+  const j = aba === "periodo" ? resp.periodo : aba === "semana" ? resp.semana : resp.mes;
+
+  const abas: { id: Aba; label: string }[] = [
+    { id: "periodo", label: rotuloPeriodo },
+    { id: "semana", label: "7 dias" },
+    { id: "mes", label: "Mês" },
+  ];
+
+  const selos: string[] = [];
+  if (j.pedidosParciais > 0) selos.push(`${j.pedidosParciais} pedido(s) sem custo cadastrado`);
+  if (j.adsEstimado) selos.push("Ads estimado (sem lançamento)");
+
   return (
     <div className="mb-4">
-      <p className="mb-2 text-xs font-semibold uppercase text-gray-500">
-        Margem líquida (receita efetiva, descontando Ads e afiliado) e ticket médio
-      </p>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Cartao titulo={`Período selecionado (${rotulo})`} j={resp.periodo} />
-        <Cartao titulo="Últimos 7 dias" j={resp.semana} />
-        <Cartao titulo="Mês" j={resp.mes} />
+      <div className="mb-3 inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+        {abas.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => setAba(a.id)}
+            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              aba === a.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
+            }`}
+          >
+            {a.label}
+          </button>
+        ))}
       </div>
-      {resp.projecao && (
-        <div className="mt-4">
-          <p className="mb-2 text-xs font-semibold uppercase text-gray-500">
-            Projeção do mês — dia {resp.projecao.diaAtual} de {resp.projecao.diasNoMes} (receita efetiva, margem{" "}
-            {resp.projecao.margemPct.toFixed(1)}%)
-          </p>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <CartaoProjecao
-              titulo="No ritmo do mês"
-              sub={`Média de ${resp.projecao.diasFechados} dia(s) fechado(s)`}
-              c={resp.projecao.ritmoMes}
-              atual={resp.projecao.faturamentoAteAgora}
-            />
-            <CartaoProjecao
-              titulo="No ritmo dos últimos 6 dias"
-              sub="Média recente"
-              c={resp.projecao.ritmo7}
-              atual={resp.projecao.faturamentoAteAgora}
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-gray-400">
-            Projeção linear: realizado + ritmo diário × dias restantes. Não considera sazonalidade (Natal, datas
-            promocionais) nem mudanças de Ads.
-          </p>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Kpi label="Faturamento" valor={brl(j.faturamento)} sub="receita efetiva" />
+        <Kpi label="Pedidos" valor={String(j.pedidos)} sub={`${j.itens} itens`} />
+        <Kpi label="Ticket médio" valor={brl(j.ticketMedio)} />
+        <Kpi
+          label="Margem líquida"
+          valor={pct(j.margemPct)}
+          sub={`${brl(j.margemLiquida)} · ${pct(j.margemPctBruto)} s/ bruto`}
+          destaque
+          selo={
+            selos.length > 0
+              ? { texto: "estimada", titulo: selos.join(" · ") }
+              : undefined
+          }
+        />
+      </div>
+
+      <details className="mt-2 text-xs">
+        <summary className="cursor-pointer select-none text-gray-400 hover:text-gray-600">
+          Ver detalhes da margem
+        </summary>
+        <div className="mt-2 max-w-md rounded-lg border border-gray-200 bg-white px-4 py-2">
+          <Linha k="Faturamento bruto" v={brl(j.faturamentoBruto)} />
+          <Linha k="Cancelado / devolvido" v={brl(j.cancelados)} />
+          <Linha k="Receita efetiva" v={brl(j.faturamento)} />
+          <div className="my-1 border-t border-gray-100" />
+          <Linha k="Margem antes de Ads/afiliado" v={brl(j.margemAntesAds)} />
+          <Linha k={`Ads (${j.adsEstimado ? "estimado" : "lançado"})`} v={`− ${brl(j.ads)}`} />
+          <Linha k="Afiliado (estimado)" v={`− ${brl(j.afiliado)}`} />
+          <Linha k="Margem líquida" v={brl(j.margemLiquida)} />
+          {j.pedidosParciais > 0 && (
+            <p className="mt-1 text-[11px] text-amber-600">
+              {j.pedidosParciais} pedido(s) com item sem custo cadastrado (margem parcial)
+            </p>
+          )}
         </div>
-      )}
+      </details>
+
+      {resp.projecao && <Cenarios p={resp.projecao} />}
     </div>
   );
 }
