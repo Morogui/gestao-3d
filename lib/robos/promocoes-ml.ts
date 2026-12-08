@@ -216,6 +216,13 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     const tk = await getValidMLAccessToken();
     if (!tk) throw new Error("ML desconectado");
     const [precos, cfgPreco] = await Promise.all([carregarPrecificacao(), carregarConfigPrecificacao()]);
+    const limRows = (await sql`SELECT sku_norm, preco_min, preco_max FROM robo_promo_limites`) as any[];
+    const limites = new Map<string, { min: number | null; max: number | null }>(
+      limRows.map((r) => [
+        r.sku_norm as string,
+        { min: r.preco_min != null ? Number(r.preco_min) : null, max: r.preco_max != null ? Number(r.preco_max) : null },
+      ])
+    );
 
     const lp = await mlFetch(`/seller-promotions/users/${tk.userId}?app_version=v2`, tk.accessToken);
     if (lp.status >= 400) throw new Error(`ML promoções HTTP ${lp.status}: ${JSON.stringify(lp.json).slice(0, 200)}`);
@@ -301,30 +308,87 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         }
         const min = c.min_discounted_price != null ? Number(c.min_discounted_price) : null;
         const max = c.max_discounted_price != null ? Number(c.max_discounted_price) : null;
-        let preco = alvo;
-        if (max != null && max > 0 && preco > max) preco = max; // ML exige preço menor
-        if (min != null && min > 0 && preco < min) preco = min; // ML exige preço maior
-        preco = Math.round(preco * 100) / 100;
-
-        // margem de cada SKU no preço final vs. referência do painel
-        let pior = Infinity;
-        let refDoPior = 0;
-        let reprovado: string | null = null;
-        for (const l of ls) {
-          const rebate = reduzTarifa ? Number(l.p.rebateML ?? 0) : 0;
-          const nova = margemNoPreco(l, preco, cfgPreco, rebate);
-          const piso = Math.max(l.margemRef - cfgRobo.trava_pp, cfgRobo.piso_margem_pct);
-          if (nova < pior) {
-            pior = nova;
-            refDoPior = l.margemRef;
-          }
-          if (nova < piso) {
-            reprovado = `margem ${nova.toFixed(1)}% < piso ${piso.toFixed(1)}% (SKU ${l.sku})`;
+        // Faixa do Guilherme por SKU (preço mín = tenta entrar pelo mais barato;
+        // máx = teto). Preço único por anúncio: interseção das faixas dos SKUs.
+        const lims = info.skus.map((s) => limites.get(norm(s)));
+        const temFaixa = lims.some((x) => x && (x.min != null || x.max != null));
+        let faixaMin: number | null = null;
+        let faixaMax: number | null = null;
+        if (temFaixa) {
+          for (const x of lims) {
+            if (x?.min != null) faixaMin = Math.max(faixaMin ?? 0, x.min);
+            if (x?.max != null) faixaMax = Math.min(faixaMax ?? Infinity, x.max);
           }
         }
-        if (reprovado) {
-          contar(resumo.ignorados, "fora da trava de margem");
-          continue;
+
+        const avaliar = (p: number) => {
+          let pior = Infinity;
+          let refDoPior = 0;
+          let reprovado: string | null = null;
+          for (const l of ls) {
+            const rebate = reduzTarifa ? Number(l.p.rebateML ?? 0) : 0;
+            const nova = margemNoPreco(l, p, cfgPreco, rebate);
+            const piso = Math.max(l.margemRef - cfgRobo.trava_pp, cfgRobo.piso_margem_pct);
+            if (nova < pior) {
+              pior = nova;
+              refDoPior = l.margemRef;
+            }
+            if (nova < piso) reprovado = `margem ${nova.toFixed(1)}% < piso ${piso.toFixed(1)}% (SKU ${l.sku})`;
+          }
+          return { pior, refDoPior, reprovado };
+        };
+
+        let preco: number;
+        let pior = Infinity;
+        let refDoPior = 0;
+        let motivoFaixa = "";
+        if (temFaixa) {
+          // menor preço que o ML aceita dentro da faixa; se a margem não fechar, sobe até o teto
+          const inicio0 = Math.max(faixaMin ?? 0, min ?? 0, 0.01);
+          const teto = Math.min(faixaMax ?? Infinity, max ?? Infinity, cheio > 0 ? cheio - 0.01 : Infinity);
+          if (!(inicio0 <= teto)) {
+            contar(resumo.ignorados, "faixa do SKU fora do que o ML aceita nesta promoção");
+            continue;
+          }
+          let achou: number | null = null;
+          let ult = { pior: 0, refDoPior: 0, reprovado: null as string | null };
+          for (let p = inicio0; p <= teto + 0.0001; p += 0.1) {
+            const pr = Math.round(p * 100) / 100;
+            const r = avaliar(pr);
+            if (!r.reprovado) {
+              achou = pr;
+              ult = r;
+              break;
+            }
+          }
+          if (achou == null && teto - inicio0 > 0.0001) {
+            const pr = Math.round(teto * 100) / 100;
+            const r = avaliar(pr);
+            if (!r.reprovado) {
+              achou = pr;
+              ult = r;
+            }
+          }
+          if (achou == null) {
+            contar(resumo.ignorados, "nenhum preço da faixa fecha a margem");
+            continue;
+          }
+          preco = achou;
+          pior = ult.pior;
+          refDoPior = ult.refDoPior;
+          motivoFaixa = ` · faixa do SKU R$ ${faixaMin?.toFixed(2) ?? "-"} a R$ ${faixaMax?.toFixed(2) ?? "-"}`;
+        } else {
+          preco = alvo;
+          if (max != null && max > 0 && preco > max) preco = max; // ML exige preço menor
+          if (min != null && min > 0 && preco < min) preco = min; // ML exige preço maior
+          preco = Math.round(preco * 100) / 100;
+          const r = avaliar(preco);
+          if (r.reprovado) {
+            contar(resumo.ignorados, "fora da trava de margem");
+            continue;
+          }
+          pior = r.pior;
+          refDoPior = r.refDoPior;
         }
 
         const detalhes = {
@@ -335,8 +399,9 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           reduz_tarifa: reduzTarifa,
           meli_percentage: c.meli_percentage ?? null,
         };
-        const motivo =
-          preco === alvo
+        const motivo = temFaixa
+          ? `Menor preço aceito dentro da sua faixa: R$ ${preco.toFixed(2)}; margem ${pior.toFixed(1)}% (ref. ${refDoPior.toFixed(1)}%)${motivoFaixa}`
+          : preco === alvo
             ? `Entra no Preço ML (R$ ${alvo.toFixed(2)}); margem ${pior.toFixed(1)}% (ref. ${refDoPior.toFixed(1)}%)`
             : `ML barrou R$ ${alvo.toFixed(2)}; aceita R$ ${preco.toFixed(2)}; margem ${pior.toFixed(1)}% dentro da trava de ${cfgRobo.trava_pp} p.p. (ref. ${refDoPior.toFixed(1)}%)`;
 

@@ -110,6 +110,17 @@ export async function ensureRobosTables() {
       erro TEXT
     )
   `;
+  // Faixa de preco por SKU que o robo de promocoes pode trabalhar (min = tenta
+  // entrar sempre pelo mais barato; max = teto, nunca acima disso).
+  await sql`
+    CREATE TABLE IF NOT EXISTS robo_promo_limites (
+      sku_norm TEXT PRIMARY KEY,
+      sku TEXT NOT NULL,
+      preco_min NUMERIC(12,2),
+      preco_max NUMERIC(12,2),
+      atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
   const cfg = JSON.stringify(CONFIG_PADRAO_PROMOCOES_ML);
   await sql`
     INSERT INTO robos (slug, nome, descricao, ativo, modo, config)
