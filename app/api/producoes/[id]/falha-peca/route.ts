@@ -3,9 +3,19 @@ import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-// Registra a falha de UMA peça dentro de uma placa que continua
+// 2026-12-08: coluna `quantidade` — um registro pode cobrir várias peças
+// (ex: "falhou em 3 peças, 125 g no total"). Antes cada registro contava
+// como 1 peça. Registros antigos ficam com quantidade = 1.
+async function garantirColunaQuantidade() {
+  await sql`
+    ALTER TABLE falhas_peca
+    ADD COLUMN IF NOT EXISTS quantidade INTEGER NOT NULL DEFAULT 1
+  `;
+}
+
+// Registra a falha de uma ou mais peças dentro de uma placa que continua
 // imprimindo normalmente (não encerra a produção — isso é diferente de
-// "falha na placa", que aborta tudo). A peça perdida é descontada do
+// "falha na placa", que aborta tudo). As peças perdidas são descontadas do
 // estoque creditado quando a produção for marcada como concluída.
 export async function POST(
   request: NextRequest,
@@ -15,16 +25,19 @@ export async function POST(
   if (!Number.isInteger(id)) {
     return NextResponse.json({ error: "id inválido" }, { status: 400 });
   }
+  await garantirColunaQuantidade();
 
   const body = await request.json();
-  const { pecaDescricao, gramas } = body as {
-    pecaDescricao: string;
-    gramas: number;
+  const { pecaDescricao, gramas, quantidade } = body as {
+    pecaDescricao?: string;
+    gramas?: number;
+    quantidade?: number;
   };
 
-  if (!pecaDescricao || !pecaDescricao.trim()) {
+  const qtd = Math.floor(Number(quantidade ?? 1));
+  if (!Number.isFinite(qtd) || qtd < 1) {
     return NextResponse.json(
-      { error: "pecaDescricao é obrigatório" },
+      { error: "quantidade precisa ser um inteiro >= 1" },
       { status: 400 }
     );
   }
@@ -39,10 +52,16 @@ export async function POST(
     );
   }
 
+  // Descrição virou opcional: se vier vazia, usa um texto padrão.
+  const descricao =
+    pecaDescricao && pecaDescricao.trim()
+      ? pecaDescricao.trim()
+      : `${qtd} peça(s) com falha`;
+
   const rows = await sql`
-    INSERT INTO falhas_peca (producao_id, peca_descricao, gramas)
-    VALUES (${id}, ${pecaDescricao.trim()}, ${gramas ?? 0})
-    RETURNING id, producao_id, peca_descricao, gramas, criado_em
+    INSERT INTO falhas_peca (producao_id, peca_descricao, gramas, quantidade)
+    VALUES (${id}, ${descricao}, ${gramas ?? 0}, ${qtd})
+    RETURNING id, producao_id, peca_descricao, gramas, quantidade, criado_em
   `;
 
   return NextResponse.json(rows[0], { status: 201 });
@@ -58,9 +77,10 @@ export async function GET(
   if (!Number.isInteger(id)) {
     return NextResponse.json({ error: "id inválido" }, { status: 400 });
   }
+  await garantirColunaQuantidade();
 
   const rows = await sql`
-    SELECT id, producao_id, peca_descricao, gramas, criado_em
+    SELECT id, producao_id, peca_descricao, gramas, quantidade, criado_em
     FROM falhas_peca
     WHERE producao_id = ${id}
     ORDER BY criado_em DESC
