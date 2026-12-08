@@ -62,7 +62,8 @@ interface SkuLimite {
 }
 
 // Faixa de preço por SKU: o robô tenta entrar sempre pelo mínimo e só sobe até o máximo
-// (sempre respeitando a margem da Precificação).
+// (sempre respeitando a margem da Precificação). O Preço ML da Precificação é sempre o
+// teto: se o máximo estiver vazio (ou acima do Preço ML), vale o Preço ML.
 function LimitesSkus() {
   const [skus, setSkus] = useState<SkuLimite[]>([]);
   const [busca, setBusca] = useState("");
@@ -107,8 +108,9 @@ function LimitesSkus() {
         <div>
           <h2 className="text-sm font-semibold text-gray-900">Faixa de preço por SKU</h2>
           <p className="text-xs text-gray-500">
-            O robô tenta entrar sempre pelo <b>menor</b> preço aceito pelo ML dentro da faixa e só sobe se a margem do painel não
-            fechar, até o <b>máximo</b>. SKU sem faixa segue só o Preço ML + trava de margem. {comFaixa} de {skus.length} com faixa.
+            O <b>Preço ML</b> da Precificação (lido da API) é sempre o <b>preço máximo</b>: o robô nunca entra acima dele.
+            Com faixa, tenta entrar pelo <b>menor</b> preço aceito pelo ML e só sobe se a margem do painel não fechar, até o
+            máximo (que nunca passa do Preço ML). {comFaixa} de {skus.length} com faixa própria.
           </p>
         </div>
         <input
@@ -145,7 +147,7 @@ function LimitesSkus() {
                       key={`${s.sku}-${c}-${s[c] ?? ""}`}
                       defaultValue={fmt(s[c])}
                       inputMode="decimal"
-                      placeholder="—"
+                      placeholder={c === "precoMax" && s.precoML > 0 ? fmt(s.precoML) : "—"}
                       onBlur={(e) => salvar(s, c, e.target.value)}
                       className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
