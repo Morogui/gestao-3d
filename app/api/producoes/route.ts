@@ -21,6 +21,7 @@ export async function GET() {
     SELECT
       pr.id, pr.machine_id, pr.placa_id, pr.quantidade_placas, pr.status,
       pr.iniciado_em, pr.concluido_em, pr.gramas_desperdicadas, pr.material, pr.cor_filamento,
+      pr.pecas_por_placa_usada,
       m.nome AS machine_nome,
       pl.nome AS placa_nome, pl.pecas_por_placa,
       COALESCE(fp.count, 0) AS falhas_peca_count,
@@ -48,6 +49,9 @@ export async function GET() {
 async function garantirColunaMaterial() {
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS material TEXT`;
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS cor_filamento TEXT`;
+  // 2026-12-08: pecas por placa DESTA producao (botao "Alterar placa" e
+  // cargas parciais). Null = usa o padrao da placa (ou o da A2L).
+  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS pecas_por_placa_usada INTEGER`;
 }
 
 // 2026-12-08: falhas_peca.quantidade — quantas peças cada registro cobre.
@@ -111,10 +115,14 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const pecasUsadaBruto = Number(body.pecasPorPlacaUsada);
+  const pecasUsada =
+    Number.isInteger(pecasUsadaBruto) && pecasUsadaBruto > 0 ? pecasUsadaBruto : null;
+
   const rows = await sql`
-    INSERT INTO producoes (machine_id, placa_id, quantidade_placas, status, material, cor_filamento)
-    VALUES (${machineId}, ${placaId}, ${quantidadePlacas}, 'em_andamento', ${materialNormalizado}, ${corEscolhida})
-    RETURNING id, machine_id, placa_id, quantidade_placas, status, iniciado_em, concluido_em, material, cor_filamento
+    INSERT INTO producoes (machine_id, placa_id, quantidade_placas, status, material, cor_filamento, pecas_por_placa_usada)
+    VALUES (${machineId}, ${placaId}, ${quantidadePlacas}, 'em_andamento', ${materialNormalizado}, ${corEscolhida}, ${pecasUsada})
+    RETURNING id, machine_id, placa_id, quantidade_placas, status, iniciado_em, concluido_em, material, cor_filamento, pecas_por_placa_usada
   `;
 
   return NextResponse.json(rows[0], { status: 201 });
