@@ -14,6 +14,7 @@ type Entrada = Item | { label: string; itens: Item[] };
 
 const MENU: Entrada[] = [
   { href: "/vendas", label: "Vendas" },
+  { href: "/produtos", label: "SKUs" },
   {
     label: "Produção",
     itens: [
