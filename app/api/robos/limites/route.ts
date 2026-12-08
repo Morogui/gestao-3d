@@ -1,11 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "@/lib/db";
+import { getValidMLAccessToken } from "@/lib/ml-auth";
 import { GET as getPrecificacaoProdutos } from "@/app/api/precificacao/produtos/route";
+import { ConfigPrecificacao, DEFAULT_CONFIG_PRECIFICACAO, calcularML } from "@/lib/precificacao";
 import { ensureRobosTables } from "@/lib/robos/schema";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+
+const API = "https://api.mercadolibre.com";
 
 function norm(s: string): string {
   return s
@@ -15,10 +19,94 @@ function norm(s: string): string {
     .trim();
 }
 
-// Lista os SKUs da Precificacao (ML) com a faixa de preco do robo de promocoes.
+async function mlGet(path: string, token: string): Promise<any> {
+  for (let i = 0; i < 3; i++) {
+    const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if ((r.status === 429 || r.status >= 500) && i < 2) {
+      await new Promise((s) => setTimeout(s, 700 * (i + 1)));
+      continue;
+    }
+    if (!r.ok) return null;
+    return r.json().catch(() => null);
+  }
+  return null;
+}
+
+async function carregarConfigPrecificacao(): Promise<ConfigPrecificacao> {
+  const rows = (await sql`
+    SELECT imposto_pct, ads_pct_ml, ads_pct_shopee, afiliado_pct_ml, afiliado_pct_shopee, embalagem_custo,
+           margem_desejada_pct, reembolso_flex_ml, custo_flex_ml, armazenagem_full_ml
+    FROM precificacao_config ORDER BY id DESC LIMIT 1
+  `) as any[];
+  if (!rows.length) return DEFAULT_CONFIG_PRECIFICACAO;
+  const c = rows[0];
+  return {
+    impostoPct: Number(c.imposto_pct),
+    adsPctML: Number(c.ads_pct_ml),
+    adsPctShopee: Number(c.ads_pct_shopee),
+    afiliadoPctML: Number(c.afiliado_pct_ml),
+    afiliadoPctShopee: Number(c.afiliado_pct_shopee),
+    embalagemCusto: Number(c.embalagem_custo),
+    margemDesejadaPct: Number(c.margem_desejada_pct),
+    reembolsoFlexML: Number(c.reembolso_flex_ml),
+    custoFlexML: Number(c.custo_flex_ml),
+    armazenagemFullML: Number(c.armazenagem_full_ml),
+  };
+}
+
+// Preço de venda de cada SKU direto da API do ML (anúncios ativos; por variação quando houver).
+async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: string | null }> {
+  const precos = new Map<string, number>();
+  const tk = await getValidMLAccessToken();
+  if (!tk) return { precos, erro: "ML desconectado" };
+
+  const ids: string[] = [];
+  for (let offset = 0; offset < 1000; offset += 100) {
+    const j = await mlGet(`/users/${tk.userId}/items/search?status=active&limit=100&offset=${offset}`, tk.accessToken);
+    if (!j) {
+      if (offset === 0) return { precos, erro: "Falha ao listar anúncios no ML" };
+      break;
+    }
+    const res: string[] = j.results ?? [];
+    ids.push(...res);
+    if (res.length < 100 || ids.length >= Number(j.paging?.total ?? 0)) break;
+  }
+
+  const lotes: string[][] = [];
+  for (let i = 0; i < ids.length; i += 20) lotes.push(ids.slice(i, i + 20));
+  const respostas = await Promise.all(
+    lotes.map((l) =>
+      mlGet(`/items?ids=${l.join(",")}&attributes=id,price,seller_custom_field,variations,attributes`, tk.accessToken)
+    )
+  );
+  const doAtributo = (attrs: any[] | undefined) =>
+    (attrs ?? []).find((a) => a?.id === "SELLER_SKU")?.value_name as string | undefined;
+  const guardar = (sku: string | undefined, preco: unknown) => {
+    const n = Number(preco);
+    if (!sku || !(n > 0)) return;
+    const k = norm(String(sku));
+    if (!precos.has(k)) precos.set(k, n);
+  };
+  for (const r of respostas) {
+    if (!Array.isArray(r)) continue;
+    for (const e of r) {
+      const b = e?.body;
+      if (!b?.id) continue;
+      if (Array.isArray(b.variations) && b.variations.length) {
+        for (const v of b.variations) guardar(v.seller_custom_field || doAtributo(v.attributes), v.price ?? b.price);
+      } else {
+        guardar(b.seller_custom_field || doAtributo(b.attributes), b.price);
+      }
+    }
+  }
+  return { precos, erro: null };
+}
+
+// Lista os SKUs da Precificacao (ML) com o preço de venda da API do ML,
+// a margem calculada nesse preço e a faixa de preco do robo de promocoes.
 export async function GET() {
   await ensureRobosTables();
-  const resp = await getPrecificacaoProdutos();
+  const [resp, cfg, api] = await Promise.all([getPrecificacaoProdutos(), carregarConfigPrecificacao(), precosDaApi()]);
   const lista = (await resp.json()) as any[];
   const lims = (await sql`SELECT sku_norm, preco_min, preco_max FROM robo_promo_limites`) as any[];
   const mapa = new Map(lims.map((l) => [l.sku_norm as string, l]));
@@ -26,17 +114,40 @@ export async function GET() {
     .filter((p) => p.sku && p.ativoML !== false)
     .map((p) => {
       const l = mapa.get(norm(p.sku));
+      const precoApi = api.precos.get(norm(p.sku)) ?? null;
+      let margemPct: number | null = null;
+      if (precoApi != null) {
+        try {
+          margemPct = calcularML(
+            precoApi,
+            p.pesoEnvioKg,
+            p.custoProducao,
+            p.embalagemCusto,
+            p.reembolsoFlexML,
+            cfg,
+            p.enviadoPorFlexML,
+            p.usaAdsML,
+            p.usaAfiliadoML,
+            p.tipoAnuncioML,
+            p.enviadoPorFull,
+            0
+          ).margemPct;
+        } catch {
+          margemPct = null;
+        }
+      }
       return {
         sku: p.sku as string,
         nome: (p.nome ?? p.titulo ?? "") as string,
-        precoML: Number(p.precoVendaML ?? 0),
-        margemPct: p.resultadoML ? Number(p.resultadoML.margemPct) : null,
+        precoML: precoApi,
+        margemPct,
+        precoPrecificacao: Number(p.precoVendaML ?? 0),
         precoMin: l?.preco_min != null ? Number(l.preco_min) : null,
         precoMax: l?.preco_max != null ? Number(l.preco_max) : null,
       };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku));
-  return NextResponse.json({ skus });
+  return NextResponse.json({ skus, erroApi: api.erro });
 }
 
 // Salva (ou limpa) a faixa de um SKU: { sku, precoMin, precoMax } (null = sem limite).
@@ -56,7 +167,7 @@ export async function PUT(request: NextRequest) {
       INSERT INTO robo_promo_limites (sku_norm, sku, preco_min, preco_max, atualizado_em)
       VALUES (${norm(b.sku)}, ${b.sku}, ${min}, ${max}, now())
       ON CONFLICT (sku_norm) DO UPDATE
-        SET sku = EXCLUDED.sku, preco_min = EXCLUDED.preco_min, preco_max = EXCLUDED.preco_max, atualizado_em = now()
+      SET sku = EXCLUDED.sku, preco_min = EXCLUDED.preco_min, preco_max = EXCLUDED.preco_max, atualizado_em = now()
     `;
   }
   return NextResponse.json({ ok: true });
