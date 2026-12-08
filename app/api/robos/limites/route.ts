@@ -19,11 +19,14 @@ function norm(s: string): string {
     .trim();
 }
 
+let ultimoStatus = 0;
+
 async function mlGet(path: string, token: string): Promise<any> {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-    if ((r.status === 429 || r.status >= 500) && i < 2) {
-      await new Promise((s) => setTimeout(s, 700 * (i + 1)));
+    ultimoStatus = r.status;
+    if ((r.status === 429 || r.status >= 500) && i < 4) {
+      await new Promise((s) => setTimeout(s, 900 * (i + 1)));
       continue;
     }
     if (!r.ok) return null;
@@ -31,6 +34,8 @@ async function mlGet(path: string, token: string): Promise<any> {
   }
   return null;
 }
+
+const dorme = (ms: number) => new Promise((s) => setTimeout(s, ms));
 
 async function carregarConfigPrecificacao(): Promise<ConfigPrecificacao> {
   const rows = (await sql`
@@ -77,13 +82,23 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
   for (let i = 0; i < ids.length; i += 20) lotes.push(ids.slice(i, i + 20));
   // sequencial (o ML devolve 429 com muitas chamadas em paralelo)
   const respostas: any[] = [];
+  const statusFalhas: number[] = [];
+  const attrs = "id,price,original_price,sale_price,seller_custom_field,variations,attributes";
   for (const l of lotes) {
-    respostas.push(
-      await mlGet(
-        `/items?ids=${l.join(",")}&attributes=id,price,original_price,sale_price,seller_custom_field,variations,attributes`,
-        tk.accessToken
-      )
-    );
+    let r = await mlGet(`/items?ids=${l.join(",")}&attributes=${attrs}`, tk.accessToken);
+    if (!Array.isArray(r)) {
+      statusFalhas.push(ultimoStatus);
+      // lote falhou: tenta em pedaços menores
+      const partes: any[] = [];
+      for (let k = 0; k < l.length; k += 5) {
+        await dorme(300);
+        const p = await mlGet(`/items?ids=${l.slice(k, k + 5).join(",")}&attributes=${attrs}`, tk.accessToken);
+        if (Array.isArray(p)) partes.push(...p);
+      }
+      r = partes;
+    }
+    respostas.push(r);
+    await dorme(250);
   }
   const doAtributo = (attrs: any[] | undefined) =>
     (attrs ?? []).find((a) => a?.id === "SELLER_SKU")?.value_name as string | undefined;
@@ -118,7 +133,8 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
     debug: {
       ids: ids.length,
       lotes: lotes.length,
-      lotesNulos: respostas.filter((r) => !Array.isArray(r)).length,
+      lotesNulos: statusFalhas.length,
+      statusFalhas,
       itensLidos: respostas.reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0),
       skusComPreco: precos.size,
     },
