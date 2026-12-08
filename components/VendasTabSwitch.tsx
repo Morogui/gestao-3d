@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, ReactNode } from "react";
+import BuscarVenda from "@/components/BuscarVenda";
 
 interface VendasTabSwitchProps {
   pedidosView: ReactNode;
@@ -11,7 +12,8 @@ interface VendasTabSwitchProps {
 // Alterna entre as 3 visões da seção "Pedidos" da aba Vendas: pedidos
 // (lista crua, inclui cancelados p/ auditoria), ranking (mais
 // vendidos) e margem (lucro real por pedido — novo, pedido do
-// Guilherme em 2026-09-08).
+// Guilherme em 2026-09-08). Acima das abas: busca de venda pelo nº do
+// pedido (mostra produto, SKU e placa vinculada — 2026-12-08).
 export default function VendasTabSwitch({
   pedidosView,
   rankingView,
@@ -34,6 +36,7 @@ export default function VendasTabSwitch({
 
   return (
     <div>
+      <BuscarVenda />
       <div className="mb-3 flex gap-2">
         {botao("pedidos", "Pedidos")}
         {botao("ranking", "Ranking")}
