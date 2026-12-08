@@ -198,6 +198,14 @@ export function matchItemToPlacaIds(
   return ids;
 }
 
+// Peças de pedidos pendentes de despacho agrupadas por prazo de envio —
+// prazoMs = null quando a plataforma não informou o prazo daquele pedido.
+// Ordenado do prazo mais próximo pro mais distante (null por último).
+export interface PendentePorPrazo {
+  prazoMs: number | null;
+  pecas: number;
+}
+
 export interface DemandaPlaca {
   placaId: number;
   qtyVendidaPeriodo: number;
@@ -207,6 +215,7 @@ export interface DemandaPlaca {
   aProduzir: number;
   ultimaVendaEm: string | null;
   pecasPendentesDespacho: number;
+  pendentesPorPrazo?: PendentePorPrazo[];
 }
 
 // Mapeamento exato SKU → placa(s), vindo da tabela sku_placa. Chave =
@@ -296,17 +305,23 @@ export function resolverBaixaDoPedido(
   }));
 }
 
+// prazos (opcional): chave "plataforma:idDoPedido" → prazo de despacho em
+// epoch ms (ver lib/prazos-despacho.ts). Sem ele, pendentesPorPrazo sai
+// com todas as peças em prazoMs = null.
 export function calcularDemandaSemanal(
   orders: OrderSummary[],
   placas: PlacaRow[],
   skuPlacaMap: SkuPlacaMap = new Map(),
   diasNoPeriodo: number = 7,
-  ignorados: Set<string> = new Set()
+  ignorados: Set<string> = new Set(),
+  prazos: Map<string, number> = new Map()
 ): ResultadoDemanda {
   const vendidoPorPlaca = new Map<number, number>();
   const vendidoFullPorPlaca = new Map<number, number>();
   const ultimaVendaPorPlaca = new Map<number, string>();
   const pendenteDespachoPorPlaca = new Map<number, number>();
+  // placaId -> (prazoMs ou -1 pra "sem prazo") -> peças
+  const pendentePrazoPorPlaca = new Map<number, Map<number, number>>();
   const naoIdentificado: NaoIdentificado = {
     qtyPeriodo: 0,
     qtyFull: 0,
@@ -318,7 +333,8 @@ export function calcularDemandaSemanal(
     qty: number,
     isFull: boolean,
     dataCriacao: string,
-    pendenteDespacho: boolean
+    pendenteDespacho: boolean,
+    prazoMs: number | null
   ) => {
     vendidoPorPlaca.set(placaId, (vendidoPorPlaca.get(placaId) ?? 0) + qty);
     if (isFull) {
@@ -336,6 +352,10 @@ export function calcularDemandaSemanal(
         placaId,
         (pendenteDespachoPorPlaca.get(placaId) ?? 0) + qty
       );
+      const grupos = pendentePrazoPorPlaca.get(placaId) ?? new Map<number, number>();
+      const chave = prazoMs ?? -1;
+      grupos.set(chave, (grupos.get(chave) ?? 0) + qty);
+      pendentePrazoPorPlaca.set(placaId, grupos);
     }
   };
 
@@ -343,6 +363,9 @@ export function calcularDemandaSemanal(
     const isFull = order.shippingMode === "Full";
     const pendenteDespacho =
       pedidoFoiVendido(order) && pedidoAindaNaoDespachado(order);
+    const prazoMs = pendenteDespacho
+      ? prazos.get(`${order.plataforma}:${order.id}`) ?? null
+      : null;
     for (const item of order.items) {
       let casou = false;
 
@@ -355,7 +378,8 @@ export function calcularDemandaSemanal(
             item.quantity * entrada.pecasPorUnidade,
             isFull,
             order.dateCreated,
-            pendenteDespacho
+            pendenteDespacho,
+            prazoMs
           );
         }
       }
@@ -370,7 +394,8 @@ export function calcularDemandaSemanal(
               item.quantity * entrada.pecasPorUnidade,
               isFull,
               order.dateCreated,
-              pendenteDespacho
+              pendenteDespacho,
+              prazoMs
             );
           }
         }
@@ -388,7 +413,8 @@ export function calcularDemandaSemanal(
               item.quantity,
               isFull,
               order.dateCreated,
-              pendenteDespacho
+              pendenteDespacho,
+              prazoMs
             );
           }
         }
@@ -426,6 +452,16 @@ export function calcularDemandaSemanal(
     const aProduzir = placa.descontinuada
       ? 0
       : Math.max(0, recomendadoEstoque - placa.estoque);
+    const pendentesPorPrazo: PendentePorPrazo[] = Array.from(
+      (pendentePrazoPorPlaca.get(placa.id) ?? new Map<number, number>()).entries()
+    )
+      .map(([k, pecas]) => ({ prazoMs: k === -1 ? null : k, pecas }))
+      .sort((a, b) => {
+        if (a.prazoMs === null && b.prazoMs === null) return 0;
+        if (a.prazoMs === null) return 1;
+        if (b.prazoMs === null) return -1;
+        return a.prazoMs - b.prazoMs;
+      });
     porPlaca.set(placa.id, {
       placaId: placa.id,
       qtyVendidaPeriodo,
@@ -435,6 +471,7 @@ export function calcularDemandaSemanal(
       aProduzir,
       ultimaVendaEm: ultimaVendaPorPlaca.get(placa.id) ?? null,
       pecasPendentesDespacho: pendenteDespachoPorPlaca.get(placa.id) ?? 0,
+      pendentesPorPrazo,
     });
   }
 
