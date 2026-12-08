@@ -16,19 +16,23 @@ export const dynamic = "force-dynamic";
 // trips extras.
 export async function GET() {
   await garantirColunaMaterial();
+  await garantirColunaQuantidadeFalha();
   const rows = await sql`
     SELECT
       pr.id, pr.machine_id, pr.placa_id, pr.quantidade_placas, pr.status,
       pr.iniciado_em, pr.concluido_em, pr.gramas_desperdicadas, pr.material, pr.cor_filamento,
-      pr.pecas_por_placa_usada, pr.gramas_por_placa_usada, pr.tempo_por_placa_usada_horas,
       m.nome AS machine_nome,
       pl.nome AS placa_nome, pl.pecas_por_placa,
-      COALESCE(fp.count, 0) AS falhas_peca_count
+      COALESCE(fp.count, 0) AS falhas_peca_count,
+      COALESCE(fp.gramas, 0) AS falhas_peca_gramas
     FROM producoes pr
     JOIN machines m ON m.id = pr.machine_id
     JOIN placas pl ON pl.id = pr.placa_id
     LEFT JOIN (
-      SELECT producao_id, count(*) AS count FROM falhas_peca GROUP BY producao_id
+      SELECT producao_id,
+             COALESCE(SUM(quantidade), 0) AS count,
+             COALESCE(SUM(gramas), 0) AS gramas
+      FROM falhas_peca GROUP BY producao_id
     ) fp ON fp.producao_id = pr.id
     ORDER BY
       CASE WHEN pr.status = 'em_andamento' THEN 0 ELSE 1 END,
@@ -41,20 +45,17 @@ export async function GET() {
 // Coluna adicionada em 2026-07-29 — guarda o material da produção.
 // 2026-11-08: o Guilherme passou a trabalhar SÓ com PETG; toda produção
 // nova é gravada como PETG, independente do que a tela enviar.
-// 2026-12-01: placa PARCIAL — quando não se imprime a placa cheia, guarda
-// quantas peças entraram, o tempo e as gramas previstas POR placa nessa
-// carga (null = placa cheia, usa o cadastro da placa).
 async function garantirColunaMaterial() {
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS material TEXT`;
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS cor_filamento TEXT`;
-  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS pecas_por_placa_usada NUMERIC`;
-  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS gramas_por_placa_usada NUMERIC`;
-  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS tempo_por_placa_usada_horas NUMERIC`;
 }
 
-function numeroPositivoOuNull(v: unknown): number | null {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : null;
+// 2026-12-08: falhas_peca.quantidade — quantas peças cada registro cobre.
+async function garantirColunaQuantidadeFalha() {
+  await sql`
+    ALTER TABLE falhas_peca
+    ADD COLUMN IF NOT EXISTS quantidade INTEGER NOT NULL DEFAULT 1
+  `;
 }
 
 // Inicia uma nova produção (carregar uma placa em uma máquina).
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest) {
   // Trava de segurança — bloqueia o carregamento quando o estoque de
   // filamento da cor (PETG) estiver zerado. Cores não identificáveis no
   // nome ou "colorido" (multicor) nunca são bloqueadas.
-  const placaRows = await sql`SELECT nome, pecas_por_placa FROM placas WHERE id = ${placaId}`;
+  const placaRows = await sql`SELECT nome FROM placas WHERE id = ${placaId}`;
   const nomePlaca = placaRows[0]?.nome as string | undefined;
   if (nomePlaca) {
     const cor = corEscolhida ?? corFilamentoDaPlaca(nomePlaca);
@@ -110,28 +111,10 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Placa parcial: peças / gramas / tempo previstos POR placa nesta carga.
-  // Só grava a quantidade de peças se for diferente do cadastro da placa —
-  // assim a placa cheia continua com null e nada muda no fluxo normal.
-  const pecasCadastro = Number(placaRows[0]?.pecas_por_placa ?? 0);
-  let pecasUsada = numeroPositivoOuNull(body.pecasPorPlacaUsada);
-  if (pecasUsada !== null && pecasCadastro > 0 && pecasUsada === pecasCadastro) {
-    pecasUsada = null;
-  }
-  const gramasUsada = pecasUsada !== null ? numeroPositivoOuNull(body.gramasPorPlacaUsada) : null;
-  const tempoUsada = pecasUsada !== null ? numeroPositivoOuNull(body.tempoPorPlacaUsadaHoras) : null;
-
   const rows = await sql`
-    INSERT INTO producoes (
-      machine_id, placa_id, quantidade_placas, status, material, cor_filamento,
-      pecas_por_placa_usada, gramas_por_placa_usada, tempo_por_placa_usada_horas
-    )
-    VALUES (
-      ${machineId}, ${placaId}, ${quantidadePlacas}, 'em_andamento', ${materialNormalizado}, ${corEscolhida},
-      ${pecasUsada}, ${gramasUsada}, ${tempoUsada}
-    )
-    RETURNING id, machine_id, placa_id, quantidade_placas, status, iniciado_em, concluido_em, material, cor_filamento,
-      pecas_por_placa_usada, gramas_por_placa_usada, tempo_por_placa_usada_horas
+    INSERT INTO producoes (machine_id, placa_id, quantidade_placas, status, material, cor_filamento)
+    VALUES (${machineId}, ${placaId}, ${quantidadePlacas}, 'em_andamento', ${materialNormalizado}, ${corEscolhida})
+    RETURNING id, machine_id, placa_id, quantidade_placas, status, iniciado_em, concluido_em, material, cor_filamento
   `;
 
   return NextResponse.json(rows[0], { status: 201 });
