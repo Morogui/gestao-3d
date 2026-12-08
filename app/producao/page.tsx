@@ -1303,13 +1303,13 @@ async function corrigirTempo() {
     }
   }
 
-  async function falhaPeca(id: number, machineId: number, pecaDescricao: string, gramas: number) {
+  async function falhaPeca(id: number, machineId: number, pecaDescricao: string, gramas: number, quantidade: number) {
     setCarregando((prev) => ({ ...prev, [machineId]: true }));
     try {
       await fetch(`/api/producoes/${id}/falha-peca`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pecaDescricao, gramas }),
+        body: JSON.stringify({ pecaDescricao, gramas, quantidade }),
       });
       await carregarRapido();
       carregarDemanda();
@@ -1668,7 +1668,7 @@ async function corrigirTempo() {
               onConcluir={(id) => concluirProducao(id, machine.id)}
               onCancelar={(id) => cancelarProducao(id, machine.id)}
               onFalhaPlaca={(id, gramas) => falhaPlaca(id, machine.id, gramas)}
-              onFalhaPeca={(id, desc, gramas) => falhaPeca(id, machine.id, desc, gramas)}
+              onFalhaPeca={(id, desc, gramas, qtd) => falhaPeca(id, machine.id, desc, gramas, qtd)}
               onRenomear={renomearMaquina}
               onMarcarManutencao={marcarManutencao}
               onRegistrarRetornoManutencao={registrarRetornoManutencao}
@@ -1943,7 +1943,7 @@ async function corrigirTempo() {
                           {p.status === "falha_placa"
                             ? `${p.gramas_desperdicadas ?? 0}g (placa)`
                             : Number(p.falhas_peca_count) > 0
-                            ? `${p.falhas_peca_count} peça(s)`
+                            ? `${p.falhas_peca_count} peça(s)${Number(p.falhas_peca_gramas) > 0 ? ` · ${p.falhas_peca_gramas}g` : ""}`
                             : "—"}
                         </td>
                         <td className="px-4 py-2 text-gray-500">
@@ -2418,7 +2418,7 @@ function PrinterCard({
   onConcluir: (id: number) => void;
   onCancelar: (id: number) => void;
   onFalhaPlaca: (id: number, gramas: number) => void;
-  onFalhaPeca: (id: number, pecaDescricao: string, gramas: number) => void;
+  onFalhaPeca: (id: number, pecaDescricao: string, gramas: number, quantidade: number) => void;
   onRenomear: (id: number, nome: string) => void;
   onMarcarManutencao: (id: number) => void;
   onRegistrarRetornoManutencao: (id: number, horasParada: number) => void;
@@ -2428,6 +2428,7 @@ function PrinterCard({
   const [gramasPlaca, setGramasPlaca] = useState("");
   const [pecaDescricao, setPecaDescricao] = useState("");
   const [gramasPeca, setGramasPeca] = useState("");
+  const [qtdPecasFalha, setQtdPecasFalha] = useState("1");
     const [ultimaProducao, setUltimaProducao] = useState<ProducaoRow | null>(null);
     useEffect(() => {
           if (producao) setUltimaProducao(producao);
@@ -2689,6 +2690,9 @@ function PrinterCard({
             {Number(producao.falhas_peca_count) > 0 && (
               <p className="mt-1 text-xs text-amber-700">
                 {producao.falhas_peca_count} peça(s) já perdida(s) nessa placa
+                {Number(producao.falhas_peca_gramas) > 0
+                  ? ` · ${producao.falhas_peca_gramas} g desperdiçados`
+                  : ""}
               </p>
             )}
           </div>
@@ -2729,30 +2733,54 @@ function PrinterCard({
           {showFalhaPeca && (
             <div className="rounded border border-amber-200 bg-amber-50 p-2">
               <p className="mb-1 text-xs font-medium text-amber-900">
-                Qual peça falhou? (a impressão continua, só essa peça é perdida)
+                Falha em peça — a impressão continua, só essas peças são perdidas
               </p>
               <div className="flex flex-col gap-1.5">
+                <div className="flex gap-1.5">
+                  <label className="flex flex-1 flex-col text-[11px] text-amber-900">
+                    Quantas peças falharam?
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      placeholder="Ex: 3"
+                      value={qtdPecasFalha}
+                      onChange={(e) => setQtdPecasFalha(e.target.value)}
+                      className="mt-0.5 rounded border border-gray-300 px-2 py-1 text-xs"
+                    />
+                  </label>
+                  <label className="flex flex-1 flex-col text-[11px] text-amber-900">
+                    Gramas desperdiçadas (total)
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Ex: 125"
+                      value={gramasPeca}
+                      onChange={(e) => setGramasPeca(e.target.value)}
+                      className="mt-0.5 rounded border border-gray-300 px-2 py-1 text-xs"
+                    />
+                  </label>
+                </div>
                 <input
                   type="text"
-                  placeholder="Descrição da peça"
+                  placeholder="Observação (opcional)"
                   value={pecaDescricao}
                   onChange={(e) => setPecaDescricao(e.target.value)}
                   className="rounded border border-gray-300 px-2 py-1 text-xs"
                 />
                 <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    placeholder="Gramas perdidas"
-                    value={gramasPeca}
-                    onChange={(e) => setGramasPeca(e.target.value)}
-                    className="w-28 rounded border border-gray-300 px-2 py-1 text-xs"
-                  />
                   <button
-                    disabled={!pecaDescricao.trim() || carregando}
+                    disabled={!(Math.floor(Number(qtdPecasFalha)) >= 1) || carregando}
                     onClick={() => {
-                      onFalhaPeca(producao.id, pecaDescricao.trim(), Number(gramasPeca) || 0);
+                      onFalhaPeca(
+                        producao.id,
+                        pecaDescricao.trim(),
+                        Number(gramasPeca) || 0,
+                        Math.floor(Number(qtdPecasFalha)) || 1
+                      );
                       setPecaDescricao("");
                       setGramasPeca("");
+                      setQtdPecasFalha("1");
                       setShowFalhaPeca(false);
                     }}
                     className="rounded bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40"
