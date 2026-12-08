@@ -14,10 +14,14 @@ import {
 // Robo de promocoes do Mercado Livre (conta Morolar).
 //
 // Regras (skill regras-promocoes-ml, definidas pelo Guilherme em 10/11/2026):
-// - Preco-alvo = "Preco ML" do SKU na aba Precificacao.
+// - Preco-alvo = "Preco ML" do SKU na aba Precificacao (sempre lido da API da
+//   Precificacao, assim como a margem).
+// - O Preco ML e o PRECO MAXIMO (08/12/2026): o robo nunca propoe preco acima dele.
+//   Se o ML exigir um preco acima do Preco ML (desconto minimo), ignora o anuncio.
 // - Se o ML barrar o preco-alvo (faixa min/max da campanha), entra no preco que o
-//   ML aceitar SOMENTE se a margem nesse preco ficar no maximo `trava_pp` pontos
-//   percentuais abaixo da margem que o painel mostra no Preco ML do SKU.
+//   ML aceitar (sempre <= Preco ML) SOMENTE se a margem nesse preco ficar no maximo
+//   `trava_pp` pontos percentuais abaixo da margem que o painel mostra no Preco ML
+//   do SKU.
 // - Nunca sai de promocao, nao exclui/pausa anuncio, nao muda preco cheio.
 // - Rebate/reducao de tarifa so entra no calculo quando a promocao e de reducao de
 //   tarifa (nome contem "tarifa") -- caso contrario fica zerado (conservador).
@@ -301,6 +305,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         const ls = linhas as LinhaPreco[];
 
         const cheio = Number(c.original_price ?? c.price ?? 0);
+        // Preço ML da Precificação = PREÇO MÁXIMO (nunca propor acima disso).
         const alvo = Math.max(...ls.map((l) => l.precoML));
         if (cheio > 0 && alvo >= cheio) {
           contar(resumo.ignorados, "Preço ML ≥ preço cheio (conferir cadastro)");
@@ -343,11 +348,12 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         let refDoPior = 0;
         let motivoFaixa = "";
         if (temFaixa) {
-          // menor preço que o ML aceita dentro da faixa; se a margem não fechar, sobe até o teto
+          // menor preço que o ML aceita dentro da faixa; se a margem não fechar, sobe até o teto.
+          // O teto nunca passa do Preço ML da Precificação.
           const inicio0 = Math.max(faixaMin ?? 0, min ?? 0, 0.01);
-          const teto = Math.min(faixaMax ?? Infinity, max ?? Infinity, cheio > 0 ? cheio - 0.01 : Infinity);
+          const teto = Math.min(alvo, faixaMax ?? Infinity, max ?? Infinity, cheio > 0 ? cheio - 0.01 : Infinity);
           if (!(inicio0 <= teto)) {
-            contar(resumo.ignorados, "faixa do SKU fora do que o ML aceita nesta promoção");
+            contar(resumo.ignorados, "faixa do SKU / exigência do ML acima do Preço ML");
             continue;
           }
           let achou: number | null = null;
@@ -376,11 +382,16 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           preco = achou;
           pior = ult.pior;
           refDoPior = ult.refDoPior;
-          motivoFaixa = ` · faixa do SKU R$ ${faixaMin?.toFixed(2) ?? "-"} a R$ ${faixaMax?.toFixed(2) ?? "-"}`;
+          motivoFaixa = ` · faixa do SKU R$ ${faixaMin?.toFixed(2) ?? "-"} a R$ ${Math.min(alvo, faixaMax ?? Infinity).toFixed(2)}`;
         } else {
+          // Sem faixa: o Preço ML é o teto. O ML pode exigir preço MENOR (aceito se a
+          // margem fechar), mas se exigir preço MAIOR que o Preço ML, ignora o anúncio.
+          if (min != null && min > 0 && min > alvo + 0.005) {
+            contar(resumo.ignorados, "ML exige preço acima do Preço ML (teto)");
+            continue;
+          }
           preco = alvo;
           if (max != null && max > 0 && preco > max) preco = max; // ML exige preço menor
-          if (min != null && min > 0 && preco < min) preco = min; // ML exige preço maior
           preco = Math.round(preco * 100) / 100;
           const r = avaliar(preco);
           if (r.reprovado) {
@@ -471,7 +482,7 @@ export async function executarAcao(
     };
     await sql`
       UPDATE robo_acoes SET status = 'executada', decidido_em = now(), desfazer = ${JSON.stringify(desfazer)}::jsonb,
-             detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ resposta_ml: r.json })}::jsonb
+        detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ resposta_ml: r.json })}::jsonb
       WHERE id = ${id}
     `;
     return { ok: true };
@@ -479,7 +490,7 @@ export async function executarAcao(
   const erro = `ML HTTP ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}`;
   await sql`
     UPDATE robo_acoes SET status = 'erro', decidido_em = now(),
-           detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ erro })}::jsonb
+      detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ erro })}::jsonb
     WHERE id = ${id}
   `;
   return { ok: false, erro };
