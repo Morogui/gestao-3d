@@ -37,6 +37,12 @@ export async function GET(
     return NextResponse.json({ error: "placaId inválido" }, { status: 400 });
   }
 
+  // 2026-12-08: falhas_peca.quantidade — quantas peças cada registro cobre.
+  await sql`
+    ALTER TABLE falhas_peca
+    ADD COLUMN IF NOT EXISTS quantidade INTEGER NOT NULL DEFAULT 1
+  `;
+
   // Awaits sequenciais (em vez de Promise.all com cast do tipo da
   // promise) — o driver do Neon devolve um "NeonQueryPromise" que não
   // converte direto pra Promise<T[]> via "as" (dava erro de build:
@@ -63,7 +69,7 @@ export async function GET(
     SELECT
       p.id, p.concluido_em AS data, p.quantidade_placas,
       pl.pecas_por_placa,
-      COALESCE((SELECT count(*)::int FROM falhas_peca f WHERE f.producao_id = p.id), 0) AS pecas_com_falha
+      COALESCE((SELECT SUM(f.quantidade)::int FROM falhas_peca f WHERE f.producao_id = p.id), 0) AS pecas_com_falha
     FROM producoes p
     JOIN placas pl ON pl.id = p.placa_id
     WHERE p.placa_id = ${placaId} AND p.status = 'concluida'
