@@ -49,7 +49,10 @@ export interface ProducaoRow {
   pecas_por_placa: string;
   pecas_por_placa_usada: string | null;
   gramas_desperdicadas: string | null;
+  // Total de PEÇAS perdidas em falhas pontuais (soma da coluna quantidade
+  // de falhas_peca) e total de gramas desperdiçadas nelas.
   falhas_peca_count: string;
+  falhas_peca_gramas?: string;
   // Material escolhido pelo operador ao carregar a máquina — só existe
   // pra cores com opção PETG (preto/branco/vermelho); null = PLA (padrão
   // e único material das demais cores). Ver CORES_COM_PETG/corPetgDe em
@@ -62,6 +65,7 @@ export interface FalhaPecaRow {
   producao_id: number;
   peca_descricao: string;
   gramas: string;
+  quantidade?: number;
   criado_em: string;
 }
 
@@ -81,11 +85,6 @@ export interface DemandaPlacaRow {
   // despacho, mais urgente que a meta média de "dias de estoque" (ver
   // lib/demanda.ts e critério nº-1 em app/producao/page.tsx).
   pecasPendentesDespacho: number;
-  // Mesmas peças pendentes, agrupadas por prazo de envio (mais próximo
-  // primeiro; prazoMs null = a plataforma não informou o prazo) — usado
-  // pra priorizar o produto cujo pedido vence antes. Ver
-  // lib/prazos-despacho.ts.
-  pendentesPorPrazo?: { prazoMs: number | null; pecas: number }[];
 }
 
 export interface NaoIdentificadoRow {
