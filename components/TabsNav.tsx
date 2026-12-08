@@ -37,6 +37,7 @@ const MENU: Entrada[] = [
     ],
   },
   { href: "/analise", label: "Análise" },
+  { href: "/robos", label: "Robôs" },
   { href: "/mensagens", label: "Mensagens" },
   { href: "/admin/clientes", label: "Clientes" },
 ];
