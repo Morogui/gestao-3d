@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
 async function garantirColunaMaterial() {
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS material TEXT`;
   await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS cor_filamento TEXT`;
+  await sql`ALTER TABLE producoes ADD COLUMN IF NOT EXISTS pecas_por_placa_usada INTEGER`;
 }
 
 // 2026-12-08: falhas_peca.quantidade — quantas peças cada registro cobre.
@@ -114,9 +115,48 @@ export async function PATCH(
 
   const body = await request.json();
   const { status, gramasDesperdicadas } = body as {
-    status: "concluida" | "cancelada" | "falha_placa";
+    status?: "concluida" | "cancelada" | "falha_placa";
     gramasDesperdicadas?: number;
   };
+
+  // "Alterar placa" (2026-12-08): corrige, com a producao ainda rodando,
+  // quantas pecas saem por placa e/ou quantas placas foram carregadas.
+  // Ex: STAM-01 na A2L sao 3 pecas, nao 2. Sem "status" no corpo.
+  if (!status) {
+    const temPecas = body.pecasPorPlacaUsada !== undefined;
+    const temQtd = body.quantidadePlacas !== undefined;
+    if (!temPecas && !temQtd) {
+      return NextResponse.json({ error: "status inválido" }, { status: 400 });
+    }
+    const pecas = Number(body.pecasPorPlacaUsada);
+    const qtd = Number(body.quantidadePlacas);
+    if (temPecas && (!Number.isInteger(pecas) || pecas <= 0)) {
+      return NextResponse.json(
+        { error: "pecasPorPlacaUsada precisa ser um inteiro > 0" },
+        { status: 400 }
+      );
+    }
+    if (temQtd && (!Number.isInteger(qtd) || qtd <= 0)) {
+      return NextResponse.json(
+        { error: "quantidadePlacas precisa ser um inteiro > 0" },
+        { status: 400 }
+      );
+    }
+    const upd = (await sql`
+      UPDATE producoes
+      SET pecas_por_placa_usada = CASE WHEN ${temPecas} THEN ${temPecas ? pecas : null} ELSE pecas_por_placa_usada END,
+          quantidade_placas = CASE WHEN ${temQtd} THEN ${temQtd ? qtd : null} ELSE quantidade_placas END
+      WHERE id = ${id} AND status = 'em_andamento'
+      RETURNING id, quantidade_placas, pecas_por_placa_usada
+    `) as { id: number }[];
+    if (upd.length === 0) {
+      return NextResponse.json(
+        { error: "produção não encontrada ou já encerrada" },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({ ok: true, producao: upd[0] });
+  }
 
   if (status === "cancelada") {
     await sql`
@@ -164,8 +204,14 @@ export async function PATCH(
       UPDATE producoes
       SET status = 'concluida', concluido_em = now()
       WHERE id = ${id} AND status = 'em_andamento'
-      RETURNING placa_id, quantidade_placas, material
-    `) as { placa_id: number; quantidade_placas: string; material: string | null }[];
+      RETURNING placa_id, quantidade_placas, material, machine_id, pecas_por_placa_usada
+    `) as {
+      placa_id: number;
+      quantidade_placas: string;
+      material: string | null;
+      machine_id: number;
+      pecas_por_placa_usada: number | null;
+    }[];
 
     if (rows.length === 0) {
       return NextResponse.json(
@@ -175,17 +221,30 @@ export async function PATCH(
     }
 
     const { placa_id: placaId, quantidade_placas: quantidadePlacas, material } = rows[0];
+    const machineRows = (await sql`
+      SELECT nome FROM machines WHERE id = ${rows[0].machine_id}
+    `) as { nome: string }[];
+    const ehA2L = /a2l/i.test(machineRows[0]?.nome ?? "");
     const placaRows = (await sql`
-      SELECT nome, pecas_por_placa, saida_extra_placa_id, saida_extra_pecas, peso_placa_gramas
+      SELECT nome, pecas_por_placa, pecas_por_placa_a2l, saida_extra_placa_id, saida_extra_pecas, peso_placa_gramas
       FROM placas WHERE id = ${placaId}
     `) as {
       nome: string;
       pecas_por_placa: string;
+      pecas_por_placa_a2l: string | null;
       saida_extra_placa_id: number | null;
       saida_extra_pecas: string | null;
       peso_placa_gramas: string | null;
     }[];
-    const pecasPorPlaca = Number(placaRows[0]?.pecas_por_placa ?? 0);
+    // Prioridade: ajuste desta producao > padrao da A2L (se a maquina for
+    // A2L) > padrao da placa.
+    const pecasA2l = Number(placaRows[0]?.pecas_por_placa_a2l ?? 0);
+    const pecasPorPlaca =
+      rows[0].pecas_por_placa_usada && rows[0].pecas_por_placa_usada > 0
+        ? rows[0].pecas_por_placa_usada
+        : ehA2L && pecasA2l > 0
+        ? pecasA2l
+        : Number(placaRows[0]?.pecas_por_placa ?? 0);
     const saidaExtraPlacaId = placaRows[0]?.saida_extra_placa_id ?? null;
     const saidaExtraPecas = placaRows[0]?.saida_extra_pecas
       ? Number(placaRows[0].saida_extra_pecas)
