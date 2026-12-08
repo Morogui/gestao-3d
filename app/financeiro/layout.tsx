@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { createHmac, timingSafeEqual } from "crypto";
 import PinGate from "./PinGate";
+import GuiPanel from "./GuiPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +19,15 @@ function cookieValido(token: string | undefined): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// Senha extra para a aba Financeiro (pedido do Guilherme em 2026-12-08).
+// Senha extra para a aba Financeiro (pedido do Guilherme em 2026-12-08)
+// + botão G com os lançamentos destinados ao Gui.
 export default function FinanceiroLayout({ children }: { children: React.ReactNode }) {
   const ok = cookieValido(cookies().get("fin_ok")?.value);
   if (!ok) return <PinGate />;
-  return <>{children}</>;
+  return (
+    <>
+      <GuiPanel />
+      {children}
+    </>
+  );
 }
