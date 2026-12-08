@@ -35,7 +35,6 @@ async function mlGet(path: string, token: string): Promise<any> {
   return null;
 }
 
-const dorme = (ms: number) => new Promise((s) => setTimeout(s, ms));
 
 async function carregarConfigPrecificacao(): Promise<ConfigPrecificacao> {
   const rows = (await sql`
@@ -61,6 +60,7 @@ async function carregarConfigPrecificacao(): Promise<ConfigPrecificacao> {
 
 // Preço de venda de cada SKU direto da API do ML (anúncios ativos; por variação quando houver).
 async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: string | null; amostra: any[] }> {
+  const inicioMs = Date.now();
   const precos = new Map<string, number>();
   const amostra: any[] = [];
   const tk = await getValidMLAccessToken();
@@ -88,17 +88,18 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
     let r = await mlGet(`/items?ids=${l.join(",")}&attributes=${attrs}`, tk.accessToken);
     if (!Array.isArray(r)) {
       statusFalhas.push(ultimoStatus);
-      // lote falhou: tenta em pedaços menores
+      // lote falhou (403 em algum item derruba o lote todo): busca item a item, 8 em paralelo
       const partes: any[] = [];
-      for (let k = 0; k < l.length; k += 5) {
-        await dorme(300);
-        const p = await mlGet(`/items?ids=${l.slice(k, k + 5).join(",")}&attributes=${attrs}`, tk.accessToken);
-        if (Array.isArray(p)) partes.push(...p);
+      for (let k = 0; k < l.length; k += 8) {
+        if (Date.now() - inicioMs > 24_000) break;
+        const grupo = await Promise.all(
+          l.slice(k, k + 8).map((id) => mlGet(`/items/${id}?attributes=${attrs}`, tk.accessToken))
+        );
+        for (const g of grupo) if (g && g.id) partes.push({ code: 200, body: g });
       }
       r = partes;
     }
     respostas.push(r);
-    await dorme(250);
   }
   const doAtributo = (attrs: any[] | undefined) =>
     (attrs ?? []).find((a) => a?.id === "SELLER_SKU")?.value_name as string | undefined;
