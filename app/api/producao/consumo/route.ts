@@ -46,8 +46,17 @@ async function garantirTabelaPerdaManual() {
   `;
 }
 
+// 2026-12-08: falhas_peca.quantidade — quantas peças cada registro cobre.
+async function garantirColunaQuantidadeFalha() {
+  await sql`
+    ALTER TABLE falhas_peca
+    ADD COLUMN IF NOT EXISTS quantidade INTEGER NOT NULL DEFAULT 1
+  `;
+}
+
 export async function GET() {
   await garantirTabelaPerdaManual();
+  await garantirColunaQuantidadeFalha();
 
   const [
     impressoRows,
@@ -91,7 +100,8 @@ export async function GET() {
       // considerada perdida (não credita nada no estoque, então todas as
       // peças daquela placa contam como falha). Numa produção concluída,
       // só as peças avulsas marcadas em falhas_peca contam como falha —
-      // o resto foi creditado normalmente no estoque.
+      // o resto foi creditado normalmente no estoque. 2026-12-08: soma a
+      // coluna quantidade (um registro pode cobrir várias peças).
       sql`
         SELECT
           COALESCE(SUM(pr.quantidade_placas * pl.pecas_por_placa), 0) AS pecas_rodadas,
@@ -104,7 +114,8 @@ export async function GET() {
         FROM producoes pr
         JOIN placas pl ON pl.id = pr.placa_id
         LEFT JOIN (
-          SELECT producao_id, count(*) AS count FROM falhas_peca GROUP BY producao_id
+          SELECT producao_id, COALESCE(SUM(quantidade), 0) AS count
+          FROM falhas_peca GROUP BY producao_id
         ) fp ON fp.producao_id = pr.id
         WHERE pr.status IN ('concluida', 'falha_placa')
       `,
