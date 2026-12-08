@@ -36,6 +36,14 @@ export const maxDuration = 60;
 // confirmação" quando o produto é identificado com clareza — se o texto
 // bater em mais de um produto do catálogo, ou em nenhum, o bot pede pra
 // reformular em vez de arriscar mexer no produto errado.
+//
+// Desde 2026-12-08 (pedido do Guilherme: "tudo que vier destinado a gui,
+// deixar um icone com G para eu ver os valores e em que foi gasto" — "a
+// IA deveria fazer esse filtro" pela legenda que ele manda no Telegram):
+// a legenda do comprovante (ex: "Consumo festa - Gui", ou "Empresa -
+// 1982,00 / Gui - 1081,00") é lida pela IA e grava destino/valor_gui/
+// motivo_gui em financeiro_lancamentos. O botão G da aba Financeiro lista
+// esses lançamentos (ver app/api/financeiro/gui e app/financeiro/GuiPanel).
 
 function schemaExtracao(opcoesCategoria: string[]) {
   return z.object({
@@ -60,6 +68,23 @@ function schemaExtracao(opcoesCategoria: string[]) {
       .nullable()
       .describe(
         "Forma de pagamento identificada no documento: PIX, Boleto, Cartão de crédito, Cartão de débito, Transferência (TED/DOC), Dinheiro ou Outro. Null se não identificar."
+      ),
+    destino: z
+      .enum(["empresa", "gui", "dividido"])
+      .describe(
+        "Use APENAS a legenda enviada pelo Guilherme. 'gui' se a legenda diz que é do Gui/Guilherme (ex: 'Consumo festa - Gui', 'Bar - Gui', 'Gasolina F - Gui'). 'dividido' se a legenda separa valores entre Empresa e Gui (ex: 'Empresa - 1982,00 / Gui - 1081,00'). 'empresa' se não há legenda ou ela não menciona Gui."
+      ),
+    valorGui: z
+      .number()
+      .nullable()
+      .describe(
+        "Quanto desse lançamento é do Gui, em reais. Se destino='gui' é o valor total do documento; se 'dividido' é o valor que a legenda atribui ao Gui; se 'empresa' use null."
+      ),
+    motivoGui: z
+      .string()
+      .nullable()
+      .describe(
+        "Em que o Gui gastou, vindo da legenda sem o nome dele (ex: 'Consumo festa', 'Ingresso festa', 'Bar', 'Gasolina F'). Para 'dividido' sem motivo claro, resuma a divisão (ex: 'Empresa 1.982,00 / Gui 1.081,00'). Null se destino='empresa'."
       ),
   });
 }
@@ -90,6 +115,13 @@ async function enviarMensagem(token: string, chatId: number | string, texto: str
   } catch {
     // silencioso — não derruba o webhook por causa de um envio de resposta
   }
+}
+
+// Colunas do filtro "G" (destinado ao Gui). Idempotente e barato.
+async function garantirColunasGui() {
+  await sql`ALTER TABLE financeiro_lancamentos ADD COLUMN IF NOT EXISTS destino text NOT NULL DEFAULT 'empresa'`;
+  await sql`ALTER TABLE financeiro_lancamentos ADD COLUMN IF NOT EXISTS valor_gui numeric`;
+  await sql`ALTER TABLE financeiro_lancamentos ADD COLUMN IF NOT EXISTS motivo_gui text`;
 }
 
 // Lançamento de estoque via texto livre — ver comentário no topo do
@@ -213,6 +245,8 @@ export async function POST(request: NextRequest) {
   }
 
   const texto = typeof message.text === "string" ? message.text.trim() : null;
+  // Legenda que o Guilherme escreve junto do comprovante (ex: "Bar - Gui")
+  const legenda = typeof message.caption === "string" ? message.caption.trim() : "";
 
   if (!fileId) {
     if (texto) {
@@ -272,7 +306,11 @@ export async function POST(request: NextRequest) {
                 "Leia esse comprovante (pode ser boleto, nota fiscal, recibo, comprovante de PIX/transferência, ou print de pagamento) " +
                 `e extraia os dados pro controle financeiro. Se não achar uma data no documento, use ${hojeSP}. ` +
                 "Se não conseguir ler o valor com confiança, estime 0. " +
-                "Preste atenção especial em separar corretamente a categoria (tipo de gasto/receita) da forma de pagamento (PIX, boleto, cartão etc. — geralmente aparece como 'tipo de transferência', 'meio de pagamento' ou no cabeçalho do documento).",
+                "Preste atenção especial em separar corretamente a categoria (tipo de gasto/receita) da forma de pagamento (PIX, boleto, cartão etc. — geralmente aparece como 'tipo de transferência', 'meio de pagamento' ou no cabeçalho do documento). " +
+                (legenda
+                  ? `O Guilherme (dono, também chamado de "Gui") enviou este comprovante com a legenda: "${legenda}". ` +
+                    "Use a legenda para preencher destino, valorGui e motivoGui: gastos do Gui pessoal (não da empresa) vêm marcados com 'Gui' na legenda."
+                  : "Não veio legenda: destino='empresa', valorGui=null e motivoGui=null."),
             },
             mime === "application/pdf"
               ? { type: "file", data: dataUrl, mediaType: mime, filename: nomeArquivo }
@@ -293,23 +331,35 @@ export async function POST(request: NextRequest) {
 
     const dataDocumento = object.data || hojeSP;
 
+    const destino = legenda ? object.destino : "empresa";
+    const valorGui =
+      destino === "gui" ? object.valorGui ?? object.valor : destino === "dividido" ? object.valorGui ?? null : null;
+    const motivoGui = destino === "empresa" ? null : object.motivoGui ?? (legenda || null);
+
+    await garantirColunasGui();
+
     const rows = (await sql`
       INSERT INTO financeiro_lancamentos
-      (tipo, categoria, descricao, valor, data_vencimento, data_pagamento, status, fornecedor, forma_pagamento, arquivo_nome, arquivo_mime, arquivo_base64)
+        (tipo, categoria, descricao, valor, data_vencimento, data_pagamento, status, fornecedor, forma_pagamento, arquivo_nome, arquivo_mime, arquivo_base64, destino, valor_gui, motivo_gui)
       VALUES
-      (${object.tipo}, ${object.categoria}, ${object.descricao}, ${object.valor}, ${dataDocumento}, ${dataDocumento}, 'pago', ${object.fornecedor}, ${object.formaPagamento}, ${nomeArquivo}, ${mime}, ${base64})
+        (${object.tipo}, ${object.categoria}, ${object.descricao}, ${object.valor}, ${dataDocumento}, ${dataDocumento}, 'pago', ${object.fornecedor}, ${object.formaPagamento}, ${nomeArquivo}, ${mime}, ${base64}, ${destino}, ${valorGui}, ${motivoGui})
       RETURNING id
     `) as { id: number }[];
     const id = rows[0]?.id;
 
     const valorFormatado = object.valor.toFixed(2).replace(".", ",");
+    const linhaGui =
+      destino === "empresa"
+        ? ""
+        : `\n🅶 Gui: R$ ${(valorGui ?? 0).toFixed(2).replace(".", ",")}${motivoGui ? ` — ${motivoGui}` : ""}`;
     const resumo =
       `✅ Lançamento #${id} criado no Financeiro\n` +
       `${object.tipo === "despesa" ? "Despesa" : "Receita"} · ${object.categoria}\n` +
       `R$ ${valorFormatado} · ${dataDocumento}\n` +
       (object.fornecedor ? `Fornecedor: ${object.fornecedor}\n` : "") +
       (object.formaPagamento ? `Pagamento: ${object.formaPagamento}\n` : "") +
-      object.descricao;
+      object.descricao +
+      linhaGui;
     await enviarMensagem(token, chatId, resumo);
   } catch (err) {
     console.error("Erro no webhook do Telegram:", err);
