@@ -55,16 +55,17 @@ async function carregarConfigPrecificacao(): Promise<ConfigPrecificacao> {
 }
 
 // Preço de venda de cada SKU direto da API do ML (anúncios ativos; por variação quando houver).
-async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: string | null }> {
+async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: string | null; amostra: any[] }> {
   const precos = new Map<string, number>();
+  const amostra: any[] = [];
   const tk = await getValidMLAccessToken();
-  if (!tk) return { precos, erro: "ML desconectado" };
+  if (!tk) return { precos, erro: "ML desconectado", amostra };
 
   const ids: string[] = [];
   for (let offset = 0; offset < 1000; offset += 100) {
     const j = await mlGet(`/users/${tk.userId}/items/search?status=active&limit=100&offset=${offset}`, tk.accessToken);
     if (!j) {
-      if (offset === 0) return { precos, erro: "Falha ao listar anúncios no ML" };
+      if (offset === 0) return { precos, erro: "Falha ao listar anúncios no ML", amostra };
       break;
     }
     const res: string[] = j.results ?? [];
@@ -74,11 +75,16 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
 
   const lotes: string[][] = [];
   for (let i = 0; i < ids.length; i += 20) lotes.push(ids.slice(i, i + 20));
-  const respostas = await Promise.all(
-    lotes.map((l) =>
-      mlGet(`/items?ids=${l.join(",")}&attributes=id,price,seller_custom_field,variations,attributes`, tk.accessToken)
-    )
-  );
+  // sequencial (o ML devolve 429 com muitas chamadas em paralelo)
+  const respostas: any[] = [];
+  for (const l of lotes) {
+    respostas.push(
+      await mlGet(
+        `/items?ids=${l.join(",")}&attributes=id,price,original_price,sale_price,seller_custom_field,variations,attributes`,
+        tk.accessToken
+      )
+    );
+  }
   const doAtributo = (attrs: any[] | undefined) =>
     (attrs ?? []).find((a) => a?.id === "SELLER_SKU")?.value_name as string | undefined;
   const guardar = (sku: string | undefined, preco: unknown) => {
@@ -92,14 +98,23 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
     for (const e of r) {
       const b = e?.body;
       if (!b?.id) continue;
+      // Preço de venda = o que o comprador paga: preço de promoção ativa (sale_price) quando existir.
+      const promo = Number(b.sale_price?.amount ?? 0);
+      const regular = Number(b.sale_price?.regular_amount ?? b.price ?? 0);
+      if (amostra.length < 6) amostra.push({ id: b.id, price: b.price, original_price: b.original_price, sale_price: b.sale_price ?? null, nVar: b.variations?.length ?? 0 });
       if (Array.isArray(b.variations) && b.variations.length) {
-        for (const v of b.variations) guardar(v.seller_custom_field || doAtributo(v.attributes), v.price ?? b.price);
+        for (const v of b.variations) {
+          const base = Number(v.price ?? b.price);
+          // promo em % do item aplicada proporcionalmente à variação
+          const venda = promo > 0 && regular > 0 && promo < regular ? Math.round(base * (promo / regular) * 100) / 100 : base;
+          guardar(v.seller_custom_field || doAtributo(v.attributes), venda);
+        }
       } else {
-        guardar(b.seller_custom_field || doAtributo(b.attributes), b.price);
+        guardar(b.seller_custom_field || doAtributo(b.attributes), promo > 0 && promo < regular ? promo : b.price);
       }
     }
   }
-  return { precos, erro: null };
+  return { precos, erro: null, amostra };
 }
 
 // Lista os SKUs da Precificacao (ML) com o preço de venda da API do ML,
@@ -147,7 +162,7 @@ export async function GET() {
       };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku));
-  return NextResponse.json({ skus, erroApi: api.erro });
+  return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra });
 }
 
 // Salva (ou limpa) a faixa de um SKU: { sku, precoMin, precoMax } (null = sem limite).
