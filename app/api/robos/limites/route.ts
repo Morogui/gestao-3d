@@ -101,7 +101,7 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
       // Preço de venda = o que o comprador paga: preço de promoção ativa (sale_price) quando existir.
       const promo = Number(b.sale_price?.amount ?? 0);
       const regular = Number(b.sale_price?.regular_amount ?? b.price ?? 0);
-      if (amostra.length < 6) amostra.push({ id: b.id, price: b.price, original_price: b.original_price, sale_price: b.sale_price ?? null, nVar: b.variations?.length ?? 0 });
+      if (amostra.length < 3) amostra.push({ id: b.id, price: b.price, original_price: b.original_price, sale_price: b.sale_price ?? null, nVar: b.variations?.length ?? 0 });
       if (Array.isArray(b.variations) && b.variations.length) {
         for (const v of b.variations) {
           const base = Number(v.price ?? b.price);
@@ -114,6 +114,15 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
       }
     }
   }
+  amostra.push({
+    debug: {
+      ids: ids.length,
+      lotes: lotes.length,
+      lotesNulos: respostas.filter((r) => !Array.isArray(r)).length,
+      itensLidos: respostas.reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0),
+      skusComPreco: precos.size,
+    },
+  });
   return { precos, erro: null, amostra };
 }
 
