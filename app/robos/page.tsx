@@ -52,6 +52,114 @@ const COR_STATUS: Record<Acao["status"], string> = {
   desfeita: "text-gray-500",
 };
 
+interface SkuLimite {
+  sku: string;
+  nome: string;
+  precoML: number;
+  margemPct: number | null;
+  precoMin: number | null;
+  precoMax: number | null;
+}
+
+// Faixa de preço por SKU: o robô tenta entrar sempre pelo mínimo e só sobe até o máximo
+// (sempre respeitando a margem da Precificação).
+function LimitesSkus() {
+  const [skus, setSkus] = useState<SkuLimite[]>([]);
+  const [busca, setBusca] = useState("");
+  const [salvando, setSalvando] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  const carregar = useCallback(async () => {
+    const r = await fetch("/api/robos/limites", { cache: "no-store" });
+    if (r.ok) setSkus((await r.json()).skus);
+  }, []);
+  useEffect(() => {
+    carregar();
+  }, [carregar]);
+
+  const num = (v: string) => {
+    const n = Number(v.replace(/\./g, "").replace(",", "."));
+    return v.trim() && n > 0 ? n : null;
+  };
+
+  async function salvar(s: SkuLimite, campo: "precoMin" | "precoMax", valor: string) {
+    const novo = { ...s, [campo]: num(valor) };
+    if (novo[campo] === s[campo]) return;
+    setSalvando(s.sku);
+    setErro(null);
+    const r = await fetch("/api/robos/limites", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sku: s.sku, precoMin: novo.precoMin, precoMax: novo.precoMax }),
+    });
+    if (!r.ok) setErro(`${s.sku}: ${(await r.json()).error ?? "erro ao salvar"}`);
+    await carregar();
+    setSalvando(null);
+  }
+
+  const lista = skus.filter((s) => (s.sku + " " + s.nome).toLowerCase().includes(busca.toLowerCase()));
+  const comFaixa = skus.filter((s) => s.precoMin != null || s.precoMax != null).length;
+  const fmt = (v: number | null) => (v == null ? "" : v.toFixed(2).replace(".", ","));
+
+  return (
+    <section>
+      <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-gray-900">Faixa de preço por SKU</h2>
+          <p className="text-xs text-gray-500">
+            O robô tenta entrar sempre pelo <b>menor</b> preço aceito pelo ML dentro da faixa e só sobe se a margem do painel não
+            fechar, até o <b>máximo</b>. SKU sem faixa segue só o Preço ML + trava de margem. {comFaixa} de {skus.length} com faixa.
+          </p>
+        </div>
+        <input
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Buscar SKU"
+          className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-gray-900"
+        />
+      </div>
+      {erro && <p className="mb-2 text-xs text-red-500">{erro}</p>}
+      <div className="max-h-[480px] overflow-auto rounded-lg border border-gray-200 bg-white">
+        <table className="w-full text-left text-xs">
+          <thead className="sticky top-0 bg-white text-gray-500">
+            <tr>
+              <th className="px-3 py-2">SKU</th>
+              <th className="px-3 py-2 text-right">Preço ML</th>
+              <th className="px-3 py-2 text-right">Margem</th>
+              <th className="px-3 py-2 text-right">Preço mínimo</th>
+              <th className="px-3 py-2 text-right">Preço máximo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((s) => (
+              <tr key={s.sku} className="border-t border-gray-200">
+                <td className="px-3 py-1.5 text-gray-900">
+                  {s.sku}
+                  {salvando === s.sku && <span className="ml-2 text-yellow-500">salvando…</span>}
+                </td>
+                <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{brl(s.precoML)}</td>
+                <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{pct(s.margemPct)}</td>
+                {(["precoMin", "precoMax"] as const).map((c) => (
+                  <td key={c} className="px-3 py-1 text-right">
+                    <input
+                      key={`${s.sku}-${c}-${s[c] ?? ""}`}
+                      defaultValue={fmt(s[c])}
+                      inputMode="decimal"
+                      placeholder="—"
+                      onBlur={(e) => salvar(s, c, e.target.value)}
+                      className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function RobosPage() {
   const [robos, setRobos] = useState<Robo[]>([]);
   const [acoes, setAcoes] = useState<Acao[]>([]);
@@ -291,6 +399,8 @@ export default function RobosPage() {
           </div>
         )}
       </section>
+
+      <LimitesSkus />
 
       <details className="text-xs">
         <summary className="cursor-pointer select-none text-gray-500">Histórico de rodadas</summary>
