@@ -1288,6 +1288,51 @@ async function corrigirTempo() {
     }
   }
 
+  // "Alterar placa": corrige pecas por placa e/ou nº de placas da producao em
+  // andamento (pedido 2026-12-08: STAM-01 na A2L sao 3 pecas, nao 2). Se
+  // salvarPadrao, grava tambem como padrao da placa (A2L ou normal).
+  async function alterarPlaca(
+    id: number,
+    machineId: number,
+    placaId: number,
+    pecas: number,
+    quantidadePlacas: number,
+    salvarPadrao: boolean,
+    isA2L: boolean
+  ): Promise<string | null> {
+    setCarregando((prev) => ({ ...prev, [machineId]: true }));
+    try {
+      const res = await fetch(`/api/producoes/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pecasPorPlacaUsada: pecas, quantidadePlacas }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        return (d && d.error) || "Erro ao alterar a placa.";
+      }
+      if (salvarPadrao) {
+        const rp = await fetch(`/api/placas/${placaId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(isA2L ? { pecasPorPlacaA2l: pecas } : { pecasPorPlaca: pecas }),
+        });
+        if (!rp.ok) {
+          const d = await rp.json().catch(() => null);
+          await carregarRapido();
+          return (d && d.error) || "Placa alterada, mas não consegui salvar como padrão.";
+        }
+      }
+      await carregarRapido();
+      carregarDemanda();
+      return null;
+    } catch {
+      return "Erro de rede ao alterar a placa.";
+    } finally {
+      setCarregando((prev) => ({ ...prev, [machineId]: false }));
+    }
+  }
+
   async function falhaPlaca(id: number, machineId: number, gramas: number) {
     setCarregando((prev) => ({ ...prev, [machineId]: true }));
     try {
@@ -1667,6 +1712,9 @@ async function corrigirTempo() {
               }
               onConcluir={(id) => concluirProducao(id, machine.id)}
               onCancelar={(id) => cancelarProducao(id, machine.id)}
+              onAlterarPlaca={(id, placaId, pecas, qtd, padrao, isA2L) =>
+                alterarPlaca(id, machine.id, placaId, pecas, qtd, padrao, isA2L)
+              }
               onFalhaPlaca={(id, gramas) => falhaPlaca(id, machine.id, gramas)}
               onFalhaPeca={(id, desc, gramas, qtd) => falhaPeca(id, machine.id, desc, gramas, qtd)}
               onRenomear={renomearMaquina}
@@ -2400,6 +2448,7 @@ function PrinterCard({
   onIniciarParcial,
   onConcluir,
   onCancelar,
+  onAlterarPlaca,
   onFalhaPlaca,
   onFalhaPeca,
   onRenomear,
@@ -2417,12 +2466,18 @@ function PrinterCard({
   onIniciarParcial: (placaId: number, quantidadePlacas: number, pecas: number, gramas: number, horas: number, corFilamento?: string) => void;
   onConcluir: (id: number) => void;
   onCancelar: (id: number) => void;
+  onAlterarPlaca: (id: number, placaId: number, pecas: number, quantidadePlacas: number, salvarPadrao: boolean, isA2L: boolean) => Promise<string | null>;
   onFalhaPlaca: (id: number, gramas: number) => void;
   onFalhaPeca: (id: number, pecaDescricao: string, gramas: number, quantidade: number) => void;
   onRenomear: (id: number, nome: string) => void;
   onMarcarManutencao: (id: number) => void;
   onRegistrarRetornoManutencao: (id: number, horasParada: number) => void;
 }) {
+  const [showAlterarPlaca, setShowAlterarPlaca] = useState(false);
+  const [alterPecas, setAlterPecas] = useState("");
+  const [alterQtd, setAlterQtd] = useState("");
+  const [alterPadrao, setAlterPadrao] = useState(true);
+  const [alterErro, setAlterErro] = useState<string | null>(null);
   const [showFalhaPlaca, setShowFalhaPlaca] = useState(false);
   const [showFalhaPeca, setShowFalhaPeca] = useState(false);
   const [gramasPlaca, setGramasPlaca] = useState("");
@@ -2469,7 +2524,11 @@ function PrinterCard({
   // complementa quando disponível, nunca bloqueia a renderização.
   const placa = producao ? placaPorId.get(producao.placa_id) : undefined;
   const placaNome = placa?.nome ?? producao?.placa_nome ?? "";
-  const pecasPorPlaca = placa?.pecasPorPlaca ?? Number(producao?.pecas_por_placa ?? 0);
+  const ehA2LCard = /a2l/i.test(machine.nome);
+  const pecasPorPlaca =
+    ehA2LCard && placa?.pecasPorPlacaA2l
+      ? Number(placa.pecasPorPlacaA2l)
+      : placa?.pecasPorPlaca ?? Number(producao?.pecas_por_placa ?? 0);
   const pecasUsadaProd = Number((producao as { pecas_por_placa_usada?: string | null } | undefined)?.pecas_por_placa_usada ?? 0);
   const tempoUsadaProd = Number((producao as { tempo_por_placa_usada_horas?: string | null } | undefined)?.tempo_por_placa_usada_horas ?? 0);
   const parcialProd = pecasUsadaProd > 0;
@@ -2646,7 +2705,7 @@ function PrinterCard({
               </div>
               <div className="rounded bg-gray-50 px-1 py-1">
                 <p className="text-sm font-semibold text-gray-900">
-                  {producao.quantidade_placas}×{pecasPorPlaca}
+                  {producao.quantidade_placas}×{parcialProd ? pecasUsadaProd : pecasPorPlaca}
                 </p>
                 <p className="text-[10px] text-gray-500">placas × pç</p>
               </div>
@@ -2705,6 +2764,18 @@ function PrinterCard({
             >
               {carregando ? "Salvando..." : "✓ Placa impressa com sucesso"}
             </button>
+            <button
+              disabled={carregando}
+              onClick={() => {
+                setAlterPecas(String(parcialProd ? pecasUsadaProd : pecasPorPlaca));
+                setAlterQtd(String(producao.quantidade_placas));
+                setAlterErro(null);
+                setShowAlterarPlaca((v) => !v);
+              }}
+              className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+            >
+              Alterar placa
+            </button>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 disabled={carregando}
@@ -2729,6 +2800,82 @@ function PrinterCard({
               Cancelar produção
             </button>
           </div>
+
+          {showAlterarPlaca && (
+            <div className="rounded border border-gray-300 bg-gray-50 p-2">
+              <p className="mb-1 text-xs font-medium text-gray-800">
+                Alterar placa — corrija o que está rodando agora
+              </p>
+              <div className="flex gap-1.5">
+                <label className="flex flex-1 flex-col text-[11px] text-gray-700">
+                  Peças por placa
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={alterPecas}
+                    onChange={(e) => setAlterPecas(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-gray-300 px-1.5 py-1 text-xs"
+                  />
+                </label>
+                <label className="flex flex-1 flex-col text-[11px] text-gray-700">
+                  Nº de placas
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={alterQtd}
+                    onChange={(e) => setAlterQtd(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-gray-300 px-1.5 py-1 text-xs"
+                  />
+                </label>
+              </div>
+              <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={alterPadrao}
+                  onChange={(e) => setAlterPadrao(e.target.checked)}
+                />
+                {ehA2LCard
+                  ? "Salvar como padrão desta placa na A2L"
+                  : "Salvar como padrão desta placa"}
+              </label>
+              {alterPecas && alterQtd && (
+                <p className="mt-1 text-[11px] text-gray-600">
+                  Total: {Number(alterPecas) * Number(alterQtd) || 0} peças
+                </p>
+              )}
+              {alterErro && <p className="mt-1 text-[11px] text-red-600">{alterErro}</p>}
+              <div className="mt-1.5 flex items-center gap-2">
+                <button
+                  disabled={carregando}
+                  onClick={async () => {
+                    const p = Number(alterPecas);
+                    const q = Number(alterQtd);
+                    if (!Number.isInteger(p) || p <= 0 || !Number.isInteger(q) || q <= 0) {
+                      setAlterErro("Informe números inteiros maiores que 0.");
+                      return;
+                    }
+                    const erro = await onAlterarPlaca(producao.id, producao.placa_id, p, q, alterPadrao, ehA2LCard);
+                    if (erro) {
+                      setAlterErro(erro);
+                      return;
+                    }
+                    setShowAlterarPlaca(false);
+                  }}
+                  className="rounded bg-gray-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-gray-900 disabled:opacity-40"
+                >
+                  Salvar
+                </button>
+                <button
+                  onClick={() => setShowAlterarPlaca(false)}
+                  className="text-xs font-medium text-gray-500"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
 
           {showFalhaPeca && (
             <div className="rounded border border-amber-200 bg-amber-50 p-2">
