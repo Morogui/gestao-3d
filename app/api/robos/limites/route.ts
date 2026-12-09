@@ -218,6 +218,31 @@ export async function GET() {
   return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra });
 }
 
+// Grava o preço do ML como preço de venda ML da Precificação: { sku, preco }. Só mexe nesse campo.
+export async function POST(request: NextRequest) {
+  const b = (await request.json()) as { sku?: string; preco?: number };
+  const preco = Number(b.preco);
+  if (!b.sku || !(preco > 0)) return NextResponse.json({ error: "sku e preço obrigatórios" }, { status: 400 });
+  const chave = norm(b.sku);
+  const prods = (await sql`SELECT id, sku FROM produtos`) as any[];
+  const prod = prods.find((p) => p.sku && norm(String(p.sku)) === chave);
+  if (prod) {
+    await sql`
+      INSERT INTO precificacao_produtos (produto_id, preco_venda_ml, atualizado_em)
+      VALUES (${prod.id}, ${preco}, now())
+      ON CONFLICT (produto_id) DO UPDATE SET preco_venda_ml = EXCLUDED.preco_venda_ml, atualizado_em = now()
+    `;
+    return NextResponse.json({ ok: true });
+  }
+  const virts = (await sql`SELECT id, sku FROM precificacao_sku_virtual`) as any[];
+  const virt = virts.find((v) => norm(String(v.sku)) === chave);
+  if (virt) {
+    await sql`UPDATE precificacao_sku_virtual SET preco_venda_ml = ${preco}, atualizado_em = now() WHERE id = ${virt.id}`;
+    return NextResponse.json({ ok: true });
+  }
+  return NextResponse.json({ error: "SKU não encontrado na Precificação" }, { status: 404 });
+}
+
 // Salva (ou limpa) a faixa de um SKU: { sku, precoMin, precoMax } (null = sem limite).
 export async function PUT(request: NextRequest) {
   await ensureRobosTables();
