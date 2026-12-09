@@ -7,7 +7,7 @@ import { ConfigPrecificacao, DEFAULT_CONFIG_PRECIFICACAO, calcularML } from "@/l
 import { ensureRobosTables } from "@/lib/robos/schema";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const API = "https://api.mercadolibre.com";
 
@@ -109,14 +109,32 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
     const k = norm(String(sku));
     if (!precos.has(k)) precos.set(k, n);
   };
+  // Preço efetivo (o que o comprador paga) por anúncio: endpoint sale_price do ML.
+  // O campo price do multiget é sempre o preço cheio; sale_price vem nulo ali.
+  const vendaPorItem = new Map<string, { amount: number; regular: number }>();
+  {
+    const todosIds: string[] = [];
+    for (const r of respostas) if (Array.isArray(r)) for (const e of r) if (e?.body?.id) todosIds.push(e.body.id);
+    for (let k = 0; k < todosIds.length; k += 8) {
+      if (Date.now() - inicioMs > 40_000) break;
+      const grupo = await Promise.all(
+        todosIds.slice(k, k + 8).map((id) => mlGet(`/items/${id}/sale_price?context=channel_marketplace`, tk.accessToken))
+      );
+      grupo.forEach((g, i) => {
+        const amount = Number(g?.amount ?? 0);
+        if (amount > 0) vendaPorItem.set(todosIds[k + i], { amount, regular: Number(g?.regular_amount ?? amount) });
+      });
+    }
+  }
   for (const r of respostas) {
     if (!Array.isArray(r)) continue;
     for (const e of r) {
       const b = e?.body;
       if (!b?.id) continue;
       // Preço de venda = o que o comprador paga: preço de promoção ativa (sale_price) quando existir.
-      const promo = Number(b.sale_price?.amount ?? 0);
-      const regular = Number(b.sale_price?.regular_amount ?? b.price ?? 0);
+      const sp = vendaPorItem.get(b.id);
+      const promo = Number(sp?.amount ?? b.sale_price?.amount ?? 0);
+      const regular = Number(sp?.regular ?? b.sale_price?.regular_amount ?? b.price ?? 0);
       if (amostra.length < 3) amostra.push({ id: b.id, price: b.price, original_price: b.original_price, sale_price: b.sale_price ?? null, nVar: b.variations?.length ?? 0 });
       if (Array.isArray(b.variations) && b.variations.length) {
         for (const v of b.variations) {
@@ -138,6 +156,7 @@ async function precosDaApi(): Promise<{ precos: Map<string, number>; erro: strin
       statusFalhas,
       itensLidos: respostas.reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0),
       skusComPreco: precos.size,
+      vendaPorItem: vendaPorItem.size,
     },
   });
   return { precos, erro: null, amostra };
