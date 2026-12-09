@@ -176,7 +176,14 @@ export async function GET() {
       const l = mapa.get(norm(p.sku));
       const precoApi = api.precos.get(norm(p.sku)) ?? null;
       let margemPct: number | null = null;
+      let margemPiorPct: number | null = null;
       if (precoApi != null) {
+        // Pior cenário: Premium + Ads ligado (sem Afiliado) + Full/Coleta (sem Flex) + sem rebate
+        try {
+          margemPiorPct = calcularML(precoApi, p.pesoEnvioKg, p.custoProducao, p.embalagemCusto, p.reembolsoFlexML, cfg, false, true, false, "premium", true, 0).margemPct;
+        } catch {
+          margemPiorPct = null;
+        }
         try {
           margemPct = calcularML(
             precoApi,
@@ -201,6 +208,7 @@ export async function GET() {
         nome: (p.nome ?? p.titulo ?? "") as string,
         precoML: precoApi,
         margemPct,
+        margemPiorPct,
         precoPrecificacao: Number(p.precoVendaML ?? 0),
         precoMin: l?.preco_min != null ? Number(l.preco_min) : null,
         precoMax: l?.preco_max != null ? Number(l.preco_max) : null,
