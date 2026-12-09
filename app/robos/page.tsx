@@ -100,6 +100,21 @@ function LimitesSkus() {
     setSalvando(null);
   }
 
+  async function usarNaPrecificacao(s: SkuLimite) {
+    if (!(s.precoML > 0)) return;
+    if (!confirm(`Usar R$ ${s.precoML.toFixed(2).replace(".", ",")} como preço da Precificação de ${s.sku}?`)) return;
+    setSalvando(s.sku);
+    setErro(null);
+    const r = await fetch("/api/robos/limites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sku: s.sku, preco: s.precoML }),
+    });
+    if (r.ok) setSkus((prev) => prev.map((x) => (x.sku === s.sku ? { ...x, precoPrecificacao: s.precoML } : x)));
+    else setErro(`${s.sku}: ${(await r.json().catch(() => ({}))).error ?? "erro ao salvar"}`);
+    setSalvando(null);
+  }
+
   async function usarPrecificado() {
     const alvo = skus.filter((s) => s.precoPrecificacao > 0 && s.precoMin !== s.precoPrecificacao);
     if (!alvo.length) return;
@@ -192,6 +207,17 @@ function LimitesSkus() {
                       </span>
                     )}
                     {brl(s.precoPrecificacao > 0 ? s.precoPrecificacao : null)}
+                    {s.precoML > 0 && Math.abs(s.precoML - (s.precoPrecificacao || 0)) >= 0.005 && (
+                      <button
+                        type="button"
+                        disabled={salvando != null}
+                        onClick={() => usarNaPrecificacao(s)}
+                        title="Grava o preço atual do ML como preço da Precificação"
+                        className="ml-2 rounded border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-700 disabled:opacity-50"
+                      >
+                        Usar na precificação
+                      </button>
+                    )}
                   </td>
                 ) : (
                   <td key={c} className="px-3 py-1 text-right">
