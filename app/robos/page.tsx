@@ -56,6 +56,7 @@ interface SkuLimite {
   sku: string;
   nome: string;
   precoML: number;
+  precoPrecificacao: number;
   margemPct: number | null;
   precoMin: number | null;
   precoMax: number | null;
@@ -108,9 +109,9 @@ function LimitesSkus() {
         <div>
           <h2 className="text-sm font-semibold text-gray-900">Faixa de preço por SKU</h2>
           <p className="text-xs text-gray-500">
-            O <b>Preço ML</b> da Precificação (lido da API) é sempre o <b>preço máximo</b>: o robô nunca entra acima dele.
+            <b>Preço ML</b> é o preço de venda ao vivo (promoção, se houver). O <b>Preço precificado</b> é o da aba Precificação e é o teto: o robô nunca entra acima dele.
             Com faixa, tenta entrar pelo <b>menor</b> preço aceito pelo ML e só sobe se a margem do painel não fechar, até o
-            máximo (que nunca passa do Preço ML). {comFaixa} de {skus.length} com faixa própria.
+            Preço precificado. {comFaixa} de {skus.length} com faixa própria.
           </p>
         </div>
         <input
@@ -129,7 +130,7 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Preço ML</th>
               <th className="px-3 py-2 text-right">Margem</th>
               <th className="px-3 py-2 text-right">Preço mínimo</th>
-              <th className="px-3 py-2 text-right">Preço máximo</th>
+              <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
           </thead>
           <tbody>
@@ -141,13 +142,17 @@ function LimitesSkus() {
                 </td>
                 <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{brl(s.precoML)}</td>
                 <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{pct(s.margemPct)}</td>
-                {(["precoMin", "precoMax"] as const).map((c) => (
+                {(["precoMin", "precoPrecificacao"] as const).map((c) => c === "precoPrecificacao" ? (
+                  <td key={c} className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
+                    {brl(s.precoPrecificacao > 0 ? s.precoPrecificacao : null)}
+                  </td>
+                ) : (
                   <td key={c} className="px-3 py-1 text-right">
                     <input
                       key={`${s.sku}-${c}-${s[c] ?? ""}`}
                       defaultValue={fmt(s[c])}
                       inputMode="decimal"
-                      placeholder={c === "precoMax" && s.precoML > 0 ? fmt(s.precoML) : "—"}
+                      placeholder="—"
                       onBlur={(e) => salvar(s, c, e.target.value)}
                       className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
