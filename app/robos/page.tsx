@@ -58,6 +58,7 @@ interface SkuLimite {
   precoML: number;
   precoPrecificacao: number;
   margemPct: number | null;
+  margemPiorPct: number | null;
   precoMin: number | null;
   precoMax: number | null;
 }
@@ -129,6 +130,7 @@ function LimitesSkus() {
               <th className="px-3 py-2">SKU</th>
               <th className="px-3 py-2 text-right">Preço ML</th>
               <th className="px-3 py-2 text-right">Margem</th>
+              <th className="px-3 py-2 text-right">Margem pior cenário</th>
               <th className="px-3 py-2 text-right">Preço mínimo</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
@@ -142,6 +144,7 @@ function LimitesSkus() {
                 </td>
                 <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{brl(s.precoML)}</td>
                 <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{pct(s.margemPct)}</td>
+                <td className="valor-sensivel px-3 py-1.5 text-right text-red-500">{pct(s.margemPiorPct)}</td>
                 {(["precoMin", "precoPrecificacao"] as const).map((c) => c === "precoPrecificacao" ? (
                   <td key={c} className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
                     {brl(s.precoPrecificacao > 0 ? s.precoPrecificacao : null)}
