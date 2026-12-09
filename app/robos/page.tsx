@@ -183,6 +183,14 @@ function LimitesSkus() {
                 <td className="valor-sensivel px-3 py-1.5 text-right text-red-500">{pct(s.margemPiorPct)}</td>
                 {(["precoMin", "precoPrecificacao"] as const).map((c) => c === "precoPrecificacao" ? (
                   <td key={c} className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
+                    {s.precoML > 0 && s.precoPrecificacao > 0 && Math.abs(s.precoML - s.precoPrecificacao) >= 0.005 && (
+                      <span
+                        title={s.precoML < s.precoPrecificacao ? "Preço do ML abaixo do precificado" : "Preço do ML acima do precificado"}
+                        className={`mr-2 ${s.precoML < s.precoPrecificacao ? "text-red-500" : "text-green-500"}`}
+                      >
+                        {s.precoML < s.precoPrecificacao ? "▼" : "▲"}
+                      </span>
+                    )}
                     {brl(s.precoPrecificacao > 0 ? s.precoPrecificacao : null)}
                   </td>
                 ) : (
