@@ -111,7 +111,7 @@ function LimitesSkus() {
           <h2 className="text-sm font-semibold text-gray-900">Faixa de preço por SKU</h2>
           <p className="text-xs text-gray-500">
             <b>Preço ML</b> é o preço de venda ao vivo (promoção, se houver). O <b>Preço precificado</b> é o da aba Precificação e é o teto: o robô nunca entra acima dele.
-            Com faixa, tenta entrar pelo <b>menor</b> preço aceito pelo ML e só sobe se a margem do painel não fechar, até o
+            Em <b>Preço a anunciar</b> vai o preço que você quer na promoção: o robô tenta entrar por ele e só sobe se a margem do painel não fechar, até o
             Preço precificado. {comFaixa} de {skus.length} com faixa própria.
           </p>
         </div>
@@ -131,7 +131,7 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Preço ML</th>
               <th className="px-3 py-2 text-right">Margem</th>
               <th className="px-3 py-2 text-right">Margem pior cenário</th>
-              <th className="px-3 py-2 text-right">Preço mínimo</th>
+              <th className="px-3 py-2 text-right">Preço a anunciar</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
           </thead>
