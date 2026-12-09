@@ -100,6 +100,32 @@ function LimitesSkus() {
     setSalvando(null);
   }
 
+  async function usarPrecificado() {
+    const alvo = skus.filter((s) => s.precoPrecificacao > 0 && s.precoMin !== s.precoPrecificacao);
+    if (!alvo.length) return;
+    const sobrescreve = alvo.filter((s) => s.precoMin != null).length;
+    if (sobrescreve && !confirm(`Substituir ${sobrescreve} preços já preenchidos pelo preço precificado?`)) return;
+    setSalvando("todos");
+    setErro(null);
+    for (let i = 0; i < alvo.length; i += 8) {
+      await Promise.all(
+        alvo.slice(i, i + 8).map((s) =>
+          fetch("/api/robos/limites", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sku: s.sku,
+              precoMin: s.precoPrecificacao,
+              precoMax: s.precoMax != null && s.precoMax < s.precoPrecificacao ? null : s.precoMax,
+            }),
+          })
+        )
+      );
+    }
+    await carregar();
+    setSalvando(null);
+  }
+
   const lista = skus.filter((s) => (s.sku + " " + s.nome).toLowerCase().includes(busca.toLowerCase()));
   const comFaixa = skus.filter((s) => s.precoMin != null || s.precoMax != null).length;
   const fmt = (v: number | null) => (v == null ? "" : v.toFixed(2).replace(".", ","));
@@ -131,7 +157,17 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Preço ML</th>
               <th className="px-3 py-2 text-right">Margem</th>
               <th className="px-3 py-2 text-right">Margem pior cenário</th>
-              <th className="px-3 py-2 text-right">Preço a anunciar</th>
+              <th className="px-3 py-2 text-right">
+                Preço a anunciar
+                <button
+                  type="button"
+                  disabled={salvando != null}
+                  onClick={usarPrecificado}
+                  className="ml-2 rounded border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-700 disabled:opacity-50"
+                >
+                  {salvando === "todos" ? "Preenchendo..." : "Usar preço precificado"}
+                </button>
+              </th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
           </thead>
