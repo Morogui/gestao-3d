@@ -273,6 +273,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         const rs = await Promise.all(lote.map((id) => executarAcao(id, tk.accessToken)));
         for (const r of rs) {
           if (r.ok) resumo.executadas++;
+          else if (r.pulada) contar(resumo.ignorados, "já está em outra oferta relâmpago");
           else resumo.erros++;
         }
       }
@@ -508,7 +509,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
 export async function executarAcao(
   id: number,
   tokenOpcional?: string
-): Promise<{ ok: boolean; erro?: string }> {
+): Promise<{ ok: boolean; erro?: string; pulada?: boolean }> {
   const rows = (await sql`SELECT * FROM robo_acoes WHERE id = ${id}`) as AcaoRow[];
   const a = rows[0];
   if (!a) return { ok: false, erro: "Ação não encontrada" };
@@ -552,6 +553,16 @@ export async function executarAcao(
     return { ok: true };
   }
   const erro = `ML HTTP ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}`;
+  // Anúncio que já está em outra oferta relâmpago: não é erro, só pula (fica como "recusada").
+  if (r.status === 400 && /OFFER_ALREADY_EXISTS/.test(JSON.stringify(r.json ?? ""))) {
+    await sql`
+      UPDATE robo_acoes SET status = 'recusada', decidido_em = now(),
+        motivo = ${"Pulado: o anúncio já está em outra oferta relâmpago"},
+        detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ pulado: "OFFER_ALREADY_EXISTS" })}::jsonb
+      WHERE id = ${id}
+    `;
+    return { ok: false, erro, pulada: true };
+  }
   await sql`
     UPDATE robo_acoes SET status = 'erro', decidido_em = now(),
       detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ erro })}::jsonb
