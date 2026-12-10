@@ -10,6 +10,8 @@ interface Item {
 }
 interface Plano {
   hoje: string;
+  modo: "manual" | "robo" | null;
+  dataForcada: boolean;
   itens: Item[];
   totalUnidades: number;
   preAgendado: boolean;
@@ -213,6 +215,30 @@ export default function PreAgendamentoFull({ onMudou }: { onMudou?: () => void }
       <p className="mt-1 text-[11px] text-gray-500">
         Previsão pela produção: {plano.maquinasConsideradas} impressoras (1 de folga), horário de operação aprendido, +1 dia para embalar e agendar.
       </p>
+
+      <div className="mt-3 rounded-md border border-gray-200 p-2 text-xs">
+        <div className="mb-1 flex items-center justify-between text-gray-500">
+          <span>SKUs do lote (é este SKU que vai no ML)</span>
+          <span>
+            {plano.modo === "robo" ? "Agendamento: robô preenche no ML" : "Agendamento: manual"}
+            {plano.dataForcada ? " · data forçada" : " · data sugerida pela produção"}
+          </span>
+        </div>
+        <ul className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+          {plano.itens.map((i) => (
+            <li key={i.ids[0]} className="flex justify-between border-t border-gray-100 py-0.5 text-gray-800">
+              <span className="truncate pr-2">{i.sku}</span>
+              <span className="font-medium">{i.quantidade}</span>
+            </li>
+          ))}
+        </ul>
+        {plano.modo === "robo" && (
+          <p className="mt-2 text-[11px] text-gray-500">
+            Peça no chat: &quot;robô, preenche o Full no ML&quot;. Ele abre o Planejar envio do ML, preenche esses SKUs e
+            quantidades e deixa na tela para você revisar. Depois é só clicar em Confirmar envio aqui.
+          </p>
+        )}
+      </div>
 
       {statusML && (
         <p className="mt-2 text-xs text-gray-700">
