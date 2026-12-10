@@ -508,7 +508,10 @@ export default function RobosPage() {
         semProgresso = feitas === 0 ? semProgresso + 1 : 0;
         const total = `${candidatos} candidatos em ${promocoes} promoções · ${propostas} propostas · ${executadas} executadas · ${erros} erros`;
         if (!j.parcial) {
-          setMsg(`Terminou (${rodada} rodada${rodada > 1 ? "s" : ""}): ${total}`);
+          const ign = Object.values((j.ignorados ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0);
+          setMsg(
+            `Terminou (${rodada} rodada${rodada > 1 ? "s" : ""}): ${total} · ${j.jaTratados} já tratados antes · ${ign} ignorados pelas regras`
+          );
           return;
         }
         if (semProgresso >= 3) {
