@@ -669,7 +669,8 @@ function AgendamentoFullPanel({
   const [buscaProduto, setBuscaProduto] = useState("");
   const [resultadosBusca, setResultadosBusca] = useState<SkuResult[]>([]);
   const [gruposExtras, setGruposExtras] = useState<GrupoAgendamento[]>([]);
-  const todosGrupos = [...grupos, ...gruposExtras];
+  // Manual abre vazio: você monta o lote pela busca. Robô abre com a recomendação.
+  const todosGrupos = modoInicial === "manual" ? [...gruposExtras] : [...grupos, ...gruposExtras];
 
   const [estoquePorPlaca, setEstoquePorPlaca] = useState<Record<number, number>>({});
 
@@ -789,6 +790,10 @@ function AgendamentoFullPanel({
     setModoData("sugerida");
     setCobertura("semana");
   }, [aberto, grupos]);
+
+  useEffect(() => {
+    if (aberto) setGruposExtras([]);
+  }, [aberto, modoInicial]);
 
   // Preview de risco por linha — pedido do Guilherme em 2026-09-17:
   // "quando voce for me dar a recomendacao deve me mostrar... a %
@@ -1135,7 +1140,9 @@ function AgendamentoFullPanel({
           </div>
           {todosGrupos.length === 0 ? (
             <p className="text-sm text-gray-400">
-              Nenhum produto com recomendação de envio essa semana.
+              {modoInicial === "manual"
+                ? "Busque acima o produto (nome ou SKU) e informe a quantidade para montar o lote."
+                : "Nenhum produto com recomendação de envio essa semana."}
             </p>
           ) : (
             <div className="overflow-x-auto rounded border border-gray-200">
