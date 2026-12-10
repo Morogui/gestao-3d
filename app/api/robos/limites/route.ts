@@ -174,6 +174,7 @@ export async function GET() {
   const descMaxGlobal = Number(
     (roboRows[0]?.config as any)?.desconto_max_pct ?? CONFIG_PADRAO_PROMOCOES_ML.desconto_max_pct
   );
+  const descMaxRelampago = Number((roboRows[0]?.config as any)?.desconto_max_relampago_pct ?? 0);
   const skus = lista
     .filter((p) => p.sku && p.ativoML !== false)
     .map((p) => {
@@ -220,7 +221,7 @@ export async function GET() {
       };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku));
-  return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra, descMaxGlobal });
+  return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra, descMaxGlobal, descMaxRelampago });
 }
 
 // Grava o preço do ML como preço de venda ML da Precificação: { sku, preco }. Só mexe nesse campo.
