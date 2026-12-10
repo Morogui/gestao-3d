@@ -633,6 +633,23 @@ function AgendamentoFullPanel({
 
   const [estoquePorPlaca, setEstoquePorPlaca] = useState<Record<number, number>>({});
 
+  // Previsão pela produção (09/12/2026): o sistema propõe a data em que o lote fica pronto;
+  // você usa a sugerida ou força outra. Mesmo fluxo para agendamento manual e por robô.
+  const [modoData, setModoData] = useState<"sugerida" | "forcar">("sugerida");
+  const [modoAgend, setModoAgend] = useState<"manual" | "robo">("manual");
+  const [previsao, setPrevisao] = useState<{
+    status: "idle" | "loading" | "ok" | "erro";
+    prontoEm: string | null;
+    envioSugerido: string | null;
+    pecasFaltam: number;
+    horasTotais: number;
+    maquinas: number;
+    jaPronto: boolean;
+    detalhe: { placaId: number; nome: string; necessario: number; estoque: number; emProducao: number; falta: number; horas: number }[];
+  }>({ status: "idle", prontoEm: null, envioSugerido: null, pecasFaltam: 0, horasTotais: 0, maquinas: 0, jaPronto: false, detalhe: [] });
+  const dataEfetiva =
+    modoData === "forcar" ? dataEnvio : previsao.envioSugerido ?? dataEnvio;
+
   // Multiplicador por Tier (A/B/C) — pedido do Guilherme em 2026-09-17:
   // "devemos ter... o multiplicador, para Tier A - B - C". Reaproveita
   // os mesmos defaults já usados na Curva ABC dos clientes (ver
@@ -729,6 +746,8 @@ function AgendamentoFullPanel({
     );
     setIncluidos(Object.fromEntries(grupos.map((g) => [g.chaveGrupo, true])));
     setDataEnvio(todaySP());
+    setModoData("sugerida");
+    setModoAgend("manual");
     setCobertura("semana");
   }, [aberto, grupos]);
 
@@ -745,7 +764,51 @@ function AgendamentoFullPanel({
   >({});
 
   useEffect(() => {
-    if (!aberto || !dataEnvio) return;
+    if (!aberto) return;
+    const alvo = todosGrupos.filter(
+      (g) => incluidos[g.chaveGrupo] && Number(quantidades[g.chaveGrupo]) > 0
+    );
+    if (alvo.length === 0) {
+      setPrevisao((p) => ({ ...p, status: "idle", prontoEm: null, envioSugerido: null, detalhe: [] }));
+      return;
+    }
+    const t = setTimeout(async () => {
+      setPrevisao((p) => ({ ...p, status: "loading" }));
+      try {
+        const res = await fetch("/api/full/previsao-lote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            itens: alvo.map((g) => ({
+              sku: g.sku,
+              placaIds: g.placaIds,
+              pecasPorUnidade: g.pecasPorUnidade,
+              quantidade: Number(quantidades[g.chaveGrupo]),
+            })),
+          }),
+        });
+        const j = await res.json();
+        if (!res.ok || !j.ok) throw new Error("falha");
+        setPrevisao({
+          status: "ok",
+          prontoEm: j.prontoEm ?? null,
+          envioSugerido: j.envioSugerido ?? null,
+          pecasFaltam: j.pecasFaltam ?? 0,
+          horasTotais: j.horasTotais ?? 0,
+          maquinas: j.maquinas ?? 0,
+          jaPronto: !!j.jaPronto,
+          detalhe: j.detalhe ?? [],
+        });
+      } catch {
+        setPrevisao((p) => ({ ...p, status: "erro" }));
+      }
+    }, 500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto, quantidades, incluidos, gruposExtras]);
+
+  useEffect(() => {
+    if (!aberto || !dataEfetiva) return;
     const alvo = todosGrupos.filter(
       (g) => incluidos[g.chaveGrupo] && Number(quantidades[g.chaveGrupo]) > 0
     );
@@ -768,7 +831,7 @@ function AgendamentoFullPanel({
                   pecasPorUnidade: g.pecasPorUnidade[id] ?? 1,
                 })),
                 quantidade: Number(quantidades[g.chaveGrupo]),
-                dataLimite: dataEnvio,
+                dataLimite: dataEfetiva,
               }),
             });
             if (!res.ok) throw new Error("falha");
@@ -792,7 +855,7 @@ function AgendamentoFullPanel({
     }, 400);
     return () => clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aberto, dataEnvio, quantidades, incluidos]);
+  }, [aberto, dataEfetiva, quantidades, incluidos]);
 
   if (!aberto) return null;
 
@@ -811,10 +874,20 @@ function AgendamentoFullPanel({
         titulo: g.titulo,
       }))
       .filter((item) => item.quantidade > 0);
-    if (itens.length === 0 || !dataEnvio) return;
+    if (itens.length === 0 || !dataEfetiva) return;
     setEnviando(true);
     try {
-      await onConfirmar(itens, dataEnvio);
+      await onConfirmar(itens, dataEfetiva);
+      await fetch("/api/full/pre-agendamento", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          acao: "definir-modo",
+          modo: modoAgend,
+          dataForcada: modoData === "forcar",
+          prontoPrevisto: previsao.prontoEm,
+        }),
+      }).catch(() => null);
       onFechar();
     } finally {
       setEnviando(false);
@@ -844,16 +917,111 @@ function AgendamentoFullPanel({
             precisar, e escolha a data em que vai enviar esse Full.
           </p>
           <div className="mb-4 flex flex-wrap items-end gap-4 rounded border border-gray-200 bg-gray-50 p-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-gray-500">
-                Data que vou enviar
-              </label>
-              <input
-                type="date"
-                value={dataEnvio}
-                onChange={(e) => setDataEnvio(e.target.value)}
-                className="rounded border border-gray-300 px-2 py-1.5 text-sm"
-              />
+            <div className="w-full rounded border border-gray-300 bg-white p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-gray-500">Previsão pela produção</div>
+                  {previsao.status === "idle" ? (
+                    <div className="text-xs text-gray-500">Informe as quantidades para ver quando o lote fica pronto.</div>
+                  ) : previsao.status === "loading" ? (
+                    <div className="text-xs text-gray-500">Calculando...</div>
+                  ) : previsao.status === "erro" ? (
+                    <div className="text-xs text-red-500">Não foi possível calcular a previsão.</div>
+                  ) : previsao.jaPronto ? (
+                    <div className="text-sm font-semibold text-green-600">
+                      Estoque já cobre o lote: pode enviar hoje ({formatDiaBR(previsao.envioSugerido ?? todaySP())})
+                    </div>
+                  ) : (
+                    <div className="text-sm font-semibold text-gray-900">
+                      Lote pronto em {formatDiaBR(previsao.prontoEm ?? todaySP())} · envio sugerido{" "}
+                      {formatDiaBR(previsao.envioSugerido ?? todaySP())}
+                      <span className="ml-2 text-xs font-normal text-gray-500">
+                        faltam {previsao.pecasFaltam} peças · {previsao.horasTotais} h de impressora ·{" "}
+                        {previsao.maquinas} máquinas
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex overflow-hidden rounded border border-gray-300">
+                  <button
+                    type="button"
+                    onClick={() => setModoData("sugerida")}
+                    className={
+                      "px-2.5 py-1.5 text-xs font-medium " +
+                      (modoData === "sugerida" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
+                    }
+                  >
+                    Usar data sugerida
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoData("forcar")}
+                    className={
+                      "border-l border-gray-300 px-2.5 py-1.5 text-xs font-medium " +
+                      (modoData === "forcar" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
+                    }
+                  >
+                    Forçar uma data
+                  </button>
+                </div>
+              </div>
+              {modoData === "forcar" && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={dataEnvio}
+                    onChange={(e) => setDataEnvio(e.target.value)}
+                    className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+                  />
+                  {previsao.status === "ok" && !previsao.jaPronto && previsao.envioSugerido && dataEnvio < previsao.envioSugerido && (
+                    <span className="text-xs text-red-500">
+                      Antes da previsão da produção: o lote não fecha a tempo, vai exigir hora extra ou envio parcial.
+                    </span>
+                  )}
+                </div>
+              )}
+              {previsao.status === "ok" && previsao.detalhe.some((d) => d.falta > 0) && (
+                <details className="mt-2 text-xs text-gray-600">
+                  <summary className="cursor-pointer select-none text-gray-500">O que falta produzir</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {previsao.detalhe
+                      .filter((d) => d.falta > 0)
+                      .map((d) => (
+                        <li key={d.placaId}>
+                          {d.nome}: precisa {d.necessario} · estoque {d.estoque} · produzindo {d.emProducao} · faltam {d.falta} ({d.horas} h)
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              )}
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-2">
+                <span className="text-xs font-medium text-gray-500">Como agendar no ML</span>
+                <div className="flex overflow-hidden rounded border border-gray-300">
+                  <button
+                    type="button"
+                    onClick={() => setModoAgend("manual")}
+                    className={
+                      "px-2.5 py-1.5 text-xs font-medium " +
+                      (modoAgend === "manual" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
+                    }
+                  >
+                    Manual (eu preencho)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoAgend("robo")}
+                    className={
+                      "border-l border-gray-300 px-2.5 py-1.5 text-xs font-medium " +
+                      (modoAgend === "robo" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
+                    }
+                  >
+                    Robô (preenche no ML)
+                  </button>
+                </div>
+                <span className="text-xs text-gray-500">
+                  Data do agendamento: <b className="text-gray-800">{formatDiaBR(dataEfetiva)}</b>
+                </span>
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-gray-500">
