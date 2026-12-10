@@ -729,14 +729,34 @@ function AgendamentoFullPanel({
         `/api/skus?q=${encodeURIComponent(buscaProduto.trim())}&agrupar=false`
       );
       const dados: SkuResult[] = await res.json();
-      const jaIncluidos = new Set(todosGrupos.map((g) => g.chaveGrupo));
-      setResultadosBusca(dados.filter((r) => !jaIncluidos.has(r.sku)));
+      // Kits compostos (ex.: corpo + trava) vêm como uma linha por placa; só some da busca
+      // a placa que já entrou no lote.
+      const placasJa = new Set(todosGrupos.flatMap((g) => g.placaIds.map((p) => `${g.sku}|${p}`)));
+      setResultadosBusca(dados.filter((r) => !placasJa.has(`${r.sku}|${r.placa_id}`)));
     }, 300);
     return () => clearTimeout(timeout);
   }, [buscaProduto]);
 
   function adicionarProduto(r: SkuResult) {
     const chave = r.sku;
+    // Mesmo SKU com outra placa (kit composto): junta no mesmo grupo em vez de duplicar a linha.
+    if (gruposExtras.some((g) => g.chaveGrupo === chave)) {
+      setGruposExtras((prev) =>
+        prev.map((g) =>
+          g.chaveGrupo === chave && !g.placaIds.includes(r.placa_id)
+            ? {
+                ...g,
+                nome: g.nome + " + " + r.placa_nome,
+                placaIds: [...g.placaIds, r.placa_id],
+                pecasPorUnidade: { ...g.pecasPorUnidade, [r.placa_id]: Number(r.pecas_por_unidade) || 1 },
+              }
+            : g
+        )
+      );
+      setBuscaProduto("");
+      setResultadosBusca([]);
+      return;
+    }
     const novoGrupo: GrupoAgendamento = {
       chaveGrupo: chave,
       sku: r.sku,
