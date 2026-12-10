@@ -61,20 +61,32 @@ interface SkuLimite {
   margemPiorPct: number | null;
   precoMin: number | null;
   precoMax: number | null;
+  descMaxPct: number | null;
 }
 
-// Faixa de preço por SKU: o robô tenta entrar sempre pelo mínimo e só sobe até o máximo
-// (sempre respeitando a margem da Precificação). O Preço ML da Precificação é sempre o
-// teto: se o máximo estiver vazio (ou acima do Preço ML), vale o Preço ML.
+// Regras de preço do robô por SKU:
+// 1) entra no "Preço a anunciar" (nunca acima do Preço precificado, que é o teto);
+// 2) se o ML não aceitar esse preço, desce só o necessário, até o desconto máximo permitido (%);
+// 3) se o ML exigir mais desconto que o liberado, ignora o anúncio.
 function LimitesSkus() {
   const [skus, setSkus] = useState<SkuLimite[]>([]);
+  const [descGlobal, setDescGlobal] = useState<number>(0);
+  const [descGlobalTxt, setDescGlobalTxt] = useState<string>("0");
   const [busca, setBusca] = useState("");
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
     const r = await fetch("/api/robos/limites", { cache: "no-store" });
-    if (r.ok) setSkus((await r.json()).skus);
+    if (r.ok) {
+      const j = await r.json();
+      setSkus(j.skus);
+      if (typeof j.descMaxGlobal === "number" && !Number.isNaN(j.descMaxGlobal)) {
+        setDescGlobal(j.descMaxGlobal);
+        setDescGlobalTxt(String(j.descMaxGlobal).replace(".", ","));
+      }
+    }
   }, []);
   useEffect(() => {
     carregar();
@@ -84,18 +96,44 @@ function LimitesSkus() {
     const n = Number(v.replace(/\./g, "").replace(",", "."));
     return v.trim() && n > 0 ? n : null;
   };
+  // percentual: aceita 0 (= sem desconto extra neste SKU); vazio = usa o geral
+  const numPct = (v: string) => {
+    if (!v.trim()) return null;
+    const n = Number(v.replace(",", "."));
+    return Number.isFinite(n) && n >= 0 && n <= 90 ? n : null;
+  };
 
-  async function salvar(s: SkuLimite, campo: "precoMin" | "precoMax", valor: string) {
-    const novo = { ...s, [campo]: num(valor) };
-    if (novo[campo] === s[campo]) return;
+  async function salvar(s: SkuLimite, campo: "precoMin" | "precoMax" | "descMaxPct", valor: string) {
+    const novoValor = campo === "descMaxPct" ? numPct(valor) : num(valor);
+    if (novoValor === s[campo]) return;
+    const novo = { ...s, [campo]: novoValor };
     setSalvando(s.sku);
     setErro(null);
     const r = await fetch("/api/robos/limites", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sku: s.sku, precoMin: novo.precoMin, precoMax: novo.precoMax }),
+      body: JSON.stringify({ sku: s.sku, precoMin: novo.precoMin, precoMax: novo.precoMax, descMaxPct: novo.descMaxPct }),
     });
     if (!r.ok) setErro(`${s.sku}: ${(await r.json()).error ?? "erro ao salvar"}`);
+    await carregar();
+    setSalvando(null);
+  }
+
+  async function salvarDescGlobal() {
+    const n = numPct(descGlobalTxt) ?? 0;
+    if (n === descGlobal) {
+      setDescGlobalTxt(String(n).replace(".", ","));
+      return;
+    }
+    setSalvando("global");
+    setErro(null);
+    const r = await fetch("/api/robos", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slug: "promocoes-ml", config: { desconto_max_pct: n } }),
+    });
+    if (!r.ok) setErro("Não foi possível salvar o desconto máximo");
+    else setAviso(`Desconto máximo geral salvo: ${String(n).replace(".", ",")}%`);
     await carregar();
     setSalvando(null);
   }
@@ -115,13 +153,24 @@ function LimitesSkus() {
     setSalvando(null);
   }
 
-  async function usarPrecificado() {
-    const alvo = skus.filter((s) => s.precoPrecificacao > 0 && s.precoMin !== s.precoPrecificacao);
-    if (!alvo.length) return;
+  // modo "vazios": só preenche quem ainda não tem Preço a anunciar. modo "todos": iguala todos ao precificado.
+  async function preencherComPrecificado(modo: "vazios" | "todos") {
+    const alvo = skus.filter(
+      (s) => s.precoPrecificacao > 0 && (modo === "todos" ? s.precoMin !== s.precoPrecificacao : s.precoMin == null)
+    );
+    if (!alvo.length) {
+      setAviso(modo === "vazios" ? "Nenhum SKU vazio para preencher." : "Todos já estão iguais ao precificado.");
+      return;
+    }
     const sobrescreve = alvo.filter((s) => s.precoMin != null).length;
-    if (sobrescreve && !confirm(`Substituir ${sobrescreve} preços já preenchidos pelo preço precificado?`)) return;
+    const texto =
+      modo === "vazios"
+        ? `Preencher ${alvo.length} SKUs sem Preço a anunciar com o Preço precificado?`
+        : `Igualar ${alvo.length} SKUs ao Preço precificado${sobrescreve ? ` (${sobrescreve} já têm outro valor e serão substituídos)` : ""}?`;
+    if (!confirm(texto)) return;
     setSalvando("todos");
     setErro(null);
+    setAviso(null);
     for (let i = 0; i < alvo.length; i += 8) {
       await Promise.all(
         alvo.slice(i, i + 8).map((s) =>
@@ -132,6 +181,7 @@ function LimitesSkus() {
               sku: s.sku,
               precoMin: s.precoPrecificacao,
               precoMax: s.precoMax != null && s.precoMax < s.precoPrecificacao ? null : s.precoMax,
+              descMaxPct: s.descMaxPct,
             }),
           })
         )
@@ -139,31 +189,74 @@ function LimitesSkus() {
     }
     await carregar();
     setSalvando(null);
+    setAviso(`${alvo.length} SKUs preenchidos com o Preço precificado.`);
   }
 
   const lista = skus.filter((s) => (s.sku + " " + s.nome).toLowerCase().includes(busca.toLowerCase()));
-  const comFaixa = skus.filter((s) => s.precoMin != null || s.precoMax != null).length;
+  const vazios = skus.filter((s) => s.precoMin == null && s.precoPrecificacao > 0).length;
   const fmt = (v: number | null) => (v == null ? "" : v.toFixed(2).replace(".", ","));
+  const fmtPct = (v: number | null) => (v == null ? "" : String(v).replace(".", ","));
 
   return (
     <section>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-gray-900">Faixa de preço por SKU</h2>
-          <p className="text-xs text-gray-500">
-            <b>Preço ML</b> é o preço de venda ao vivo (promoção, se houver). O <b>Preço precificado</b> é o da aba Precificação e é o teto: o robô nunca entra acima dele.
-            Em <b>Preço a anunciar</b> vai o preço que você quer na promoção: o robô tenta entrar por ele e só sobe se a margem do painel não fechar, até o
-            Preço precificado. {comFaixa} de {skus.length} com faixa própria.
-          </p>
+      <div className="mb-3">
+        <h2 className="text-sm font-semibold text-gray-900">Preço e desconto por SKU</h2>
+        <p className="mt-1 text-xs text-gray-500">
+          <b>Preço precificado</b> (da aba Precificação) é o teto: o robô nunca entra acima dele. O robô entra primeiro no{" "}
+          <b>Preço a anunciar</b>. Se o ML não aceitar esse preço, ele desce só o necessário, até o{" "}
+          <b>desconto máximo permitido</b> (% abaixo do Preço a anunciar). Se o ML exigir mais desconto que isso, o anúncio é ignorado.
+        </p>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-white p-3">
+        <div className="flex items-center gap-2">
+          <label htmlFor="desc-global" className="text-xs font-medium text-gray-800">
+            Desconto máximo permitido (geral)
+          </label>
+          <div className="flex items-center rounded border border-gray-200">
+            <input
+              id="desc-global"
+              value={descGlobalTxt}
+              onChange={(e) => setDescGlobalTxt(e.target.value)}
+              onBlur={salvarDescGlobal}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+              inputMode="decimal"
+              className="w-14 bg-transparent px-2 py-1 text-right text-xs text-gray-900"
+            />
+            <span className="pr-2 text-xs text-gray-500">%</span>
+          </div>
+          {salvando === "global" && <span className="text-xs text-yellow-500">salvando…</span>}
         </div>
+        <span className="hidden h-5 w-px bg-gray-200 sm:block" />
+        <button
+          type="button"
+          disabled={salvando != null || vazios === 0}
+          onClick={() => preencherComPrecificado("vazios")}
+          className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {salvando === "todos" ? "Preenchendo..." : `Preencher vazios com o preço precificado${vazios ? ` (${vazios})` : ""}`}
+        </button>
+        <button
+          type="button"
+          disabled={salvando != null}
+          onClick={() => preencherComPrecificado("todos")}
+          className="rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50"
+        >
+          Igualar todos ao precificado
+        </button>
         <input
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar SKU"
-          className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-gray-900"
+          className="ml-auto rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-gray-900"
         />
       </div>
+      <p className="mb-2 text-[11px] text-gray-500">
+        O desconto máximo se aplica a qualquer SKU que estiver com a coluna “Desc. máx. %” vazia. Preencha a coluna só para abrir
+        exceção em um SKU (0 = esse SKU nunca desce do Preço a anunciar).
+      </p>
       {erro && <p className="mb-2 text-xs text-red-500">{erro}</p>}
+      {aviso && !erro && <p className="mb-2 text-xs text-green-500">{aviso}</p>}
       <div className="max-h-[480px] overflow-auto rounded-lg border border-gray-200 bg-white">
         <table className="w-full text-left text-xs">
           <thead className="sticky top-0 bg-white text-gray-500">
@@ -172,32 +265,48 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Preço ML</th>
               <th className="px-3 py-2 text-right">Margem</th>
               <th className="px-3 py-2 text-right">Margem pior cenário</th>
-              <th className="px-3 py-2 text-right">
-                Preço a anunciar
-                <button
-                  type="button"
-                  disabled={salvando != null}
-                  onClick={usarPrecificado}
-                  className="ml-2 rounded border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-700 disabled:opacity-50"
-                >
-                  {salvando === "todos" ? "Preenchendo..." : "Usar preço precificado"}
-                </button>
-              </th>
+              <th className="px-3 py-2 text-right">Preço a anunciar</th>
+              <th className="px-3 py-2 text-right">Desc. máx. %</th>
+              <th className="px-3 py-2 text-right">Preço mínimo possível</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
           </thead>
           <tbody>
-            {lista.map((s) => (
-              <tr key={s.sku} className="border-t border-gray-200">
-                <td className="px-3 py-1.5 text-gray-900">
-                  {s.sku}
-                  {salvando === s.sku && <span className="ml-2 text-yellow-500">salvando…</span>}
-                </td>
-                <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{brl(s.precoML)}</td>
-                <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{pct(s.margemPct)}</td>
-                <td className="valor-sensivel px-3 py-1.5 text-right text-red-500">{pct(s.margemPiorPct)}</td>
-                {(["precoMin", "precoPrecificacao"] as const).map((c) => c === "precoPrecificacao" ? (
-                  <td key={c} className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
+            {lista.map((s) => {
+              const base = s.precoMin ?? (s.precoPrecificacao > 0 ? s.precoPrecificacao : null);
+              const desc = s.descMaxPct ?? descGlobal;
+              const piso = base != null ? base * (1 - desc / 100) : null;
+              return (
+                <tr key={s.sku} className="border-t border-gray-200">
+                  <td className="px-3 py-1.5 text-gray-900">
+                    {s.sku}
+                    {salvando === s.sku && <span className="ml-2 text-yellow-500">salvando…</span>}
+                  </td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{brl(s.precoML)}</td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{pct(s.margemPct)}</td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-red-500">{pct(s.margemPiorPct)}</td>
+                  <td className="px-3 py-1 text-right">
+                    <input
+                      key={`${s.sku}-min-${s.precoMin ?? ""}`}
+                      defaultValue={fmt(s.precoMin)}
+                      inputMode="decimal"
+                      placeholder="—"
+                      onBlur={(e) => salvar(s, "precoMin", e.target.value)}
+                      className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
+                    />
+                  </td>
+                  <td className="px-3 py-1 text-right">
+                    <input
+                      key={`${s.sku}-desc-${s.descMaxPct ?? ""}-${descGlobal}`}
+                      defaultValue={fmtPct(s.descMaxPct)}
+                      inputMode="decimal"
+                      placeholder={String(descGlobal).replace(".", ",")}
+                      onBlur={(e) => salvar(s, "descMaxPct", e.target.value)}
+                      className="w-16 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
+                    />
+                  </td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{piso != null ? brl(piso) : "-"}</td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
                     {s.precoML > 0 && s.precoPrecificacao > 0 && Math.abs(s.precoML - s.precoPrecificacao) >= 0.005 && (
                       <span
                         title={s.precoML < s.precoPrecificacao ? "Preço do ML abaixo do precificado" : "Preço do ML acima do precificado"}
@@ -219,20 +328,9 @@ function LimitesSkus() {
                       </button>
                     )}
                   </td>
-                ) : (
-                  <td key={c} className="px-3 py-1 text-right">
-                    <input
-                      key={`${s.sku}-${c}-${s[c] ?? ""}`}
-                      defaultValue={fmt(s[c])}
-                      inputMode="decimal"
-                      placeholder="—"
-                      onBlur={(e) => salvar(s, c, e.target.value)}
-                      className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -382,8 +480,8 @@ export default function RobosPage() {
             </div>
 
             <p className="mt-3 text-xs text-gray-500">
-              Trava de margem: <b className="text-gray-800">{String(r.config.trava_pp ?? 4)} p.p.</b> abaixo da margem do
-              Preço ML · Piso: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Máx.{" "}
+              Desconto máximo permitido: <b className="text-gray-800">{String(r.config.desconto_max_pct ?? 0).replace(".", ",")}%</b> abaixo
+              do Preço a anunciar · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Máx.{" "}
               <b className="text-gray-800">{String(r.config.max_acoes_por_execucao ?? 40)}</b> ações por rodada
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
