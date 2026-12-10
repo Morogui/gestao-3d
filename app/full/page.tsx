@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import PreAgendamentoFull from "@/components/PreAgendamentoFull";
 import { formatDiaBR, todaySP } from "@/lib/date";
 
 type Status = "loading" | "ready" | "erro" | "desconectado";
@@ -475,6 +476,8 @@ export default function FullPage() {
           </button>
         </div>
       </div>
+
+      <PreAgendamentoFull onMudou={() => window.location.reload()} />
 
       <EnviosPlanejados
         linhas={linhas}
