@@ -373,15 +373,11 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Preço a anunciar</th>
               <th className="px-3 py-2 text-right">Desc. máx. %</th>
               <th className="px-3 py-2 text-right">Preço relâmpago</th>
-              <th className="px-3 py-2 text-right">Preço mínimo possível</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
           </thead>
           <tbody>
             {lista.map((s) => {
-              const base = s.precoMin ?? (s.precoPrecificacao > 0 ? s.precoPrecificacao : null);
-              const desc = s.descMaxPct ?? descGlobal;
-              const piso = base != null ? base * (1 - desc / 100) : null;
               return (
                 <tr key={s.sku} className="border-t border-gray-200">
                   <td className="px-3 py-1.5 text-gray-900">
@@ -422,7 +418,6 @@ function LimitesSkus() {
                       className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
                   </td>
-                  <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{piso != null ? brl(piso) : "-"}</td>
                   <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">
                     {s.precoML > 0 && s.precoPrecificacao > 0 && Math.abs(s.precoML - s.precoPrecificacao) >= 0.005 && (
                       <span
