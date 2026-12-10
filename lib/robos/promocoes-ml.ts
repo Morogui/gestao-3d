@@ -34,6 +34,8 @@ import {
 const API = "https://api.mercadolibre.com";
 const SLUG = "promocoes-ml";
 const ORCAMENTO_MS = 42_000;
+// Tipos em que o ML oferece um preço próprio por anúncio (candidato traz "price" e "offer_id").
+const OFERTA_PRECO_ML = new Set(["UNHEALTHY_STOCK", "SMART", "PRICE_MATCHING", "PRE_NEGOTIATED", "MARKETPLACE_CAMPAIGN"]);
 
 function norm(s: string): string {
   return s
@@ -449,8 +451,24 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           continue;
         }
 
+        // Promoções de preço definido pelo ML (ex.: Acelere suas vendas do Full): o preço que vale é o
+        // da regra do robô; se o ML não aceitar, só cai para o preço do ML se ele respeitar o piso e a margem.
+        let precoFallback: number | null = null;
+        if (OFERTA_PRECO_ML.has(promo.type) && Number(c.price) > 0) {
+          const pf = Math.round(Number(c.price) * 100) / 100;
+          if (pf >= piso - tol && pf <= teto + tol) {
+            const mf = Math.min(
+              ...ls.map((l) => margemNoPreco(l, pf, cfgPreco, reduzTarifa ? Number(l.p.rebateML ?? 0) : 0))
+            );
+            if (mf >= cfgRobo.piso_margem_pct) precoFallback = pf;
+          }
+        }
+
         const descAplicado = alvoT > 0 ? (1 - preco / alvoT) * 100 : 0;
         const detalhes = {
+          offer_id: c.offer_id ?? null,
+          preco_ml_oferecido: c.price != null ? Number(c.price) : null,
+          preco_fallback: precoFallback,
           preco_cheio: cheio,
           preco_anunciar: alvoT,
           teto_precificado: teto,
@@ -526,10 +544,25 @@ export async function executarAcao(
     promotion_type: a.promocao_tipo,
     deal_price: Number(a.preco_proposto),
   };
+  const det = (a.detalhes ?? {}) as any;
+  if (det.offer_id) body.offer_id = det.offer_id;
   let r = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
     method: "POST",
     body: JSON.stringify(body),
   });
+  // Promoção de preço definido pelo ML: se não aceitou o preço do robô, tenta o preço do ML (só se passou piso e margem).
+  if ((r.status < 200 || r.status >= 300) && det.offer_id && det.preco_fallback) {
+    const { deal_price: _dp, ...semPreco } = body;
+    void _dp;
+    const r2 = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
+      method: "POST",
+      body: JSON.stringify(semPreco),
+    });
+    if (r2.status >= 200 && r2.status < 300) {
+      await sql`UPDATE robo_acoes SET preco_proposto = ${Number(det.preco_fallback)} WHERE id = ${id}`;
+      r = r2;
+    }
+  }
   // Oferta relampago exige estoque da oferta dentro de uma faixa ("Stock must be between X and Y"): reenvia com o maximo da faixa.
   if (r.status === 400) {
     const m = /[Ss]tock must be between (\d+) and (\d+)/.exec(JSON.stringify(r.json ?? ""));
