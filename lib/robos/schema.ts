@@ -45,11 +45,14 @@ export interface AcaoRow {
 }
 
 export const CONFIG_PADRAO_PROMOCOES_ML = {
-  // Regra do Guilherme (skill regras-promocoes-ml): se o ML barrar o Preco ML,
-  // pode entrar no preco aceito desde que a margem fique no maximo 4 pontos
-  // percentuais abaixo da margem que o painel mostra no Preco ML do SKU.
+  // Desconto maximo permitido (09/12/2026): ate quantos % ABAIXO do preco a anunciar
+  // (ou do preco precificado, se nao houver) o robo pode entrar numa promocao quando
+  // o ML nao aceita o preco a anunciar. 0 = nunca desce do preco a anunciar.
+  // Cada SKU pode ter o proprio valor (coluna desc_max_pct em robo_promo_limites).
+  desconto_max_pct: 0,
+  // (legado) trava relativa de margem; nao e mais usada pelo robo.
   trava_pp: 4,
-  // Piso absoluto: nunca entra com margem abaixo disso, mesmo dentro da trava.
+  // Piso absoluto: nunca entra com margem abaixo disso.
   piso_margem_pct: 0,
   // So estes tipos de promocao (o ML define o preco nos demais).
   tipos_permitidos: ["DEAL", "SELLER_CAMPAIGN", "PRICE_DISCOUNT", "LIGHTNING", "DOD"],
@@ -110,8 +113,9 @@ export async function ensureRobosTables() {
       erro TEXT
     )
   `;
-  // Faixa de preco por SKU que o robo de promocoes pode trabalhar (min = tenta
-  // entrar sempre pelo mais barato; max = teto, nunca acima disso).
+  // Faixa de preco por SKU que o robo de promocoes pode trabalhar
+  // (preco_min = "Preco a anunciar"; preco_max = teto opcional;
+  //  desc_max_pct = desconto maximo permitido so para este SKU).
   await sql`
     CREATE TABLE IF NOT EXISTS robo_promo_limites (
       sku_norm TEXT PRIMARY KEY,
@@ -121,13 +125,14 @@ export async function ensureRobosTables() {
       atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `;
+  await sql`ALTER TABLE robo_promo_limites ADD COLUMN IF NOT EXISTS desc_max_pct NUMERIC(5,2)`;
   const cfg = JSON.stringify(CONFIG_PADRAO_PROMOCOES_ML);
   await sql`
     INSERT INTO robos (slug, nome, descricao, ativo, modo, config)
     VALUES (
       'promocoes-ml',
       'Promoções Mercado Livre',
-      'Entra nas promoções do ML seguindo as regras de preço-alvo (Preço ML da Precificação) e trava de margem.',
+      'Entra nas promoções do ML pelo preço a anunciar e, só se o ML não aceitar, até o desconto máximo que você liberar.',
       true, 'simulacao', ${cfg}::jsonb
     )
     ON CONFLICT (slug) DO NOTHING

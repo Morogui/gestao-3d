@@ -13,15 +13,17 @@ import {
 
 // Robo de promocoes do Mercado Livre (conta Morolar).
 //
-// Regras (skill regras-promocoes-ml, definidas pelo Guilherme em 10/11/2026):
-// - Preco-alvo = "Preco ML" do SKU na aba Precificacao (sempre lido da API da
-//   Precificacao, assim como a margem).
-// - O Preco ML e o PRECO MAXIMO (08/12/2026): o robo nunca propoe preco acima dele.
-//   Se o ML exigir um preco acima do Preco ML (desconto minimo), ignora o anuncio.
-// - Se o ML barrar o preco-alvo (faixa min/max da campanha), entra no preco que o
-//   ML aceitar (sempre <= Preco ML) SOMENTE se a margem nesse preco ficar no maximo
-//   `trava_pp` pontos percentuais abaixo da margem que o painel mostra no Preco ML
-//   do SKU.
+// Regras (definidas pelo Guilherme; ultima revisao 09/12/2026):
+// - Preco precificado = "Preco ML" do SKU na aba Precificacao. E o TETO: o robo nunca
+//   propoe preco acima dele.
+// - Preco a anunciar = o preco que o Guilherme quer na promocao (robo_promo_limites.preco_min).
+//   Sem ele, vale o preco precificado. PRIORIDADE 1: entrar exatamente nesse preco.
+// - Se o ML nao aceitar esse preco (exige desconto maior), o robo desce SO o necessario
+//   para o ML aceitar, ate o desconto maximo permitido (% abaixo do preco a anunciar).
+//   O % vale para todos (config desconto_max_pct) e pode ser trocado por SKU
+//   (robo_promo_limites.desc_max_pct). Se o ML exigir mais que o % liberado, ignora.
+// - Se o ML exigir preco MAIS ALTO que o anunciado, sobe so ate o teto (precificado).
+// - Piso absoluto de margem (piso_margem_pct): nunca entra com margem abaixo disso.
 // - Nunca sai de promocao, nao exclui/pausa anuncio, nao muda preco cheio.
 // - Rebate/reducao de tarifa so entra no calculo quando a promocao e de reducao de
 //   tarifa (nome contem "tarifa") -- caso contrario fica zerado (conservador).
@@ -185,6 +187,8 @@ function contar(m: Record<string, number>, chave: string) {
   m[chave] = (m[chave] ?? 0) + 1;
 }
 
+const brl2 = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
+
 export async function carregarRobo(): Promise<RoboRow> {
   await ensureRobosTables();
   const rows = (await sql`SELECT * FROM robos WHERE slug = ${SLUG}`) as any[];
@@ -198,6 +202,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
   const robo = await carregarRobo();
   if (!robo.ativo) return { ok: false, motivo: "Robô desligado" };
   const cfgRobo = { ...CONFIG_PADRAO_PROMOCOES_ML, ...(robo.config as any) };
+  const descMaxGlobal = Math.max(0, Number(cfgRobo.desconto_max_pct ?? 0) || 0);
 
   const exec = (await sql`
     INSERT INTO robo_execucoes (robo_slug, origem, modo) VALUES (${SLUG}, ${origem}, ${robo.modo}) RETURNING id
@@ -220,11 +225,15 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     const tk = await getValidMLAccessToken();
     if (!tk) throw new Error("ML desconectado");
     const [precos, cfgPreco] = await Promise.all([carregarPrecificacao(), carregarConfigPrecificacao()]);
-    const limRows = (await sql`SELECT sku_norm, preco_min, preco_max FROM robo_promo_limites`) as any[];
-    const limites = new Map<string, { min: number | null; max: number | null }>(
+    const limRows = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct FROM robo_promo_limites`) as any[];
+    const limites = new Map<string, { min: number | null; max: number | null; desc: number | null }>(
       limRows.map((r) => [
         r.sku_norm as string,
-        { min: r.preco_min != null ? Number(r.preco_min) : null, max: r.preco_max != null ? Number(r.preco_max) : null },
+        {
+          min: r.preco_min != null ? Number(r.preco_min) : null,
+          max: r.preco_max != null ? Number(r.preco_max) : null,
+          desc: r.desc_max_pct != null ? Number(r.desc_max_pct) : null,
+        },
       ])
     );
 
@@ -305,116 +314,113 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         const ls = linhas as LinhaPreco[];
 
         const cheio = Number(c.original_price ?? c.price ?? 0);
-        // Preço ML da Precificação = PREÇO MÁXIMO (nunca propor acima disso).
-        const alvo = Math.max(...ls.map((l) => l.precoML));
-        if (cheio > 0 && alvo >= cheio) {
+        if (cheio > 0 && Math.max(...ls.map((l) => l.precoML)) >= cheio) {
           contar(resumo.ignorados, "Preço ML ≥ preço cheio (conferir cadastro)");
           continue;
         }
-        const min = c.min_discounted_price != null ? Number(c.min_discounted_price) : null;
-        const max = c.max_discounted_price != null ? Number(c.max_discounted_price) : null;
-        // Faixa do Guilherme por SKU (preço mín = tenta entrar pelo mais barato;
-        // máx = teto). Preço único por anúncio: interseção das faixas dos SKUs.
-        const lims = info.skus.map((s) => limites.get(norm(s)));
-        const temFaixa = lims.some((x) => x && (x.min != null || x.max != null));
-        let faixaMin: number | null = null;
-        let faixaMax: number | null = null;
-        if (temFaixa) {
-          for (const x of lims) {
-            if (x?.min != null) faixaMin = Math.max(faixaMin ?? 0, x.min);
-            if (x?.max != null) faixaMax = Math.min(faixaMax ?? Infinity, x.max);
+        const limCheio = cheio > 0 ? cheio - 0.01 : Infinity;
+        const mlMin = c.min_discounted_price != null && Number(c.min_discounted_price) > 0 ? Number(c.min_discounted_price) : 0;
+        const mlMax = c.max_discounted_price != null && Number(c.max_discounted_price) > 0 ? Number(c.max_discounted_price) : Infinity;
+
+        // Por SKU: preço a anunciar (T), teto (precificado, ou o máximo do SKU se menor)
+        // e piso (T menos o desconto máximo permitido). Preço único por anúncio:
+        // T = maior alvo; teto = maior teto; piso = maior piso (o mais exigente).
+        let alvoT = 0;
+        let teto = 0;
+        let piso = 0;
+        let descUsado = 0;
+        for (let i = 0; i < ls.length; i++) {
+          const l = ls[i];
+          const lim = limites.get(norm(info.skus[i]));
+          const tetoI = Math.min(l.precoML, lim?.max ?? Infinity);
+          const tI = Math.min(lim?.min ?? l.precoML, tetoI);
+          const descI = lim?.desc != null ? lim.desc : descMaxGlobal;
+          const pisoI = tI * (1 - descI / 100);
+          alvoT = Math.max(alvoT, tI);
+          teto = Math.max(teto, tetoI);
+          if (pisoI > piso) {
+            piso = pisoI;
+            descUsado = descI;
           }
         }
+        teto = Math.min(teto, limCheio);
+        alvoT = Math.min(alvoT, teto);
+        piso = Math.min(piso, alvoT);
+        if (!(alvoT > 0)) {
+          contar(resumo.ignorados, "Preço ML ≥ preço cheio (conferir cadastro)");
+          continue;
+        }
 
-        const avaliar = (p: number) => {
-          let pior = Infinity;
-          let refDoPior = 0;
-          let reprovado: string | null = null;
-          for (const l of ls) {
-            const rebate = reduzTarifa ? Number(l.p.rebateML ?? 0) : 0;
-            const nova = margemNoPreco(l, p, cfgPreco, rebate);
-            const piso = Math.max(l.margemRef - cfgRobo.trava_pp, cfgRobo.piso_margem_pct);
-            if (nova < pior) {
-              pior = nova;
-              refDoPior = l.margemRef;
-            }
-            if (nova < piso) reprovado = `margem ${nova.toFixed(1)}% < piso ${piso.toFixed(1)}% (SKU ${l.sku})`;
-          }
-          return { pior, refDoPior, reprovado };
-        };
+        const tol = 0.005;
+        if (mlMin > teto + tol) {
+          contar(resumo.ignorados, "ML exige preço acima do seu teto (precificado)");
+          continue;
+        }
+        if (mlMax < mlMin - tol) {
+          contar(resumo.ignorados, "faixa do ML inconsistente");
+          continue;
+        }
 
-        let preco: number;
+        // 1) preço a anunciar; 2) se o ML exige desconto maior, desce só o necessário;
+        // 3) se o ML exige preço maior, sobe só o necessário (até o teto).
+        let preco = alvoT;
+        let nivel: "alvo" | "desconto" | "sobe" = "alvo";
+        if (preco > mlMax + tol) {
+          preco = Math.floor(mlMax * 100 + 1e-6) / 100;
+          nivel = "desconto";
+        }
+        if (preco < mlMin - tol) {
+          preco = Math.ceil(mlMin * 100 - 1e-6) / 100;
+          nivel = "sobe";
+        }
+        preco = Math.round(preco * 100) / 100;
+
+        if (preco < piso - tol) {
+          contar(resumo.ignorados, "ML exige desconto acima do % liberado");
+          continue;
+        }
+
+        // Piso absoluto de margem (segurança); o desconto em si já foi liberado por você.
         let pior = Infinity;
         let refDoPior = 0;
-        let motivoFaixa = "";
-        if (temFaixa) {
-          // menor preço que o ML aceita dentro da faixa; se a margem não fechar, sobe até o teto.
-          // O teto nunca passa do Preço ML da Precificação.
-          const inicio0 = Math.max(faixaMin ?? 0, min ?? 0, 0.01);
-          const teto = Math.min(alvo, faixaMax ?? Infinity, max ?? Infinity, cheio > 0 ? cheio - 0.01 : Infinity);
-          if (!(inicio0 <= teto)) {
-            contar(resumo.ignorados, "faixa do SKU / exigência do ML acima do Preço ML");
-            continue;
+        let abaixoPiso: string | null = null;
+        for (const l of ls) {
+          const rebate = reduzTarifa ? Number(l.p.rebateML ?? 0) : 0;
+          const nova = margemNoPreco(l, preco, cfgPreco, rebate);
+          if (nova < pior) {
+            pior = nova;
+            refDoPior = l.margemRef;
           }
-          let achou: number | null = null;
-          let ult = { pior: 0, refDoPior: 0, reprovado: null as string | null };
-          for (let p = inicio0; p <= teto + 0.0001; p += 0.1) {
-            const pr = Math.round(p * 100) / 100;
-            const r = avaliar(pr);
-            if (!r.reprovado) {
-              achou = pr;
-              ult = r;
-              break;
-            }
+          if (nova < cfgRobo.piso_margem_pct) {
+            abaixoPiso = `margem ${nova.toFixed(1)}% < piso ${cfgRobo.piso_margem_pct}% (SKU ${l.sku})`;
           }
-          if (achou == null && teto - inicio0 > 0.0001) {
-            const pr = Math.round(teto * 100) / 100;
-            const r = avaliar(pr);
-            if (!r.reprovado) {
-              achou = pr;
-              ult = r;
-            }
-          }
-          if (achou == null) {
-            contar(resumo.ignorados, "nenhum preço da faixa fecha a margem");
-            continue;
-          }
-          preco = achou;
-          pior = ult.pior;
-          refDoPior = ult.refDoPior;
-          motivoFaixa = ` · faixa do SKU R$ ${faixaMin?.toFixed(2) ?? "-"} a R$ ${Math.min(alvo, faixaMax ?? Infinity).toFixed(2)}`;
-        } else {
-          // Sem faixa: o Preço ML é o teto. O ML pode exigir preço MENOR (aceito se a
-          // margem fechar), mas se exigir preço MAIOR que o Preço ML, ignora o anúncio.
-          if (min != null && min > 0 && min > alvo + 0.005) {
-            contar(resumo.ignorados, "ML exige preço acima do Preço ML (teto)");
-            continue;
-          }
-          preco = alvo;
-          if (max != null && max > 0 && preco > max) preco = max; // ML exige preço menor
-          preco = Math.round(preco * 100) / 100;
-          const r = avaliar(preco);
-          if (r.reprovado) {
-            contar(resumo.ignorados, "fora da trava de margem");
-            continue;
-          }
-          pior = r.pior;
-          refDoPior = r.refDoPior;
+        }
+        if (abaixoPiso) {
+          contar(resumo.ignorados, "margem abaixo do piso absoluto");
+          continue;
         }
 
+        const descAplicado = alvoT > 0 ? (1 - preco / alvoT) * 100 : 0;
         const detalhes = {
           preco_cheio: cheio,
-          preco_alvo: alvo,
-          faixa_ml: { min, max },
+          preco_anunciar: alvoT,
+          teto_precificado: teto,
+          piso_desconto: piso,
+          desconto_max_pct: descUsado,
+          desconto_aplicado_pct: Math.round(descAplicado * 100) / 100,
+          nivel,
+          faixa_ml: { min: mlMin || null, max: Number.isFinite(mlMax) ? mlMax : null },
           skus: info.skus,
           reduz_tarifa: reduzTarifa,
           meli_percentage: c.meli_percentage ?? null,
         };
-        const motivo = temFaixa
-          ? `Menor preço aceito dentro da sua faixa: R$ ${preco.toFixed(2)}; margem ${pior.toFixed(1)}% (ref. ${refDoPior.toFixed(1)}%)${motivoFaixa}`
-          : preco === alvo
-            ? `Entra no Preço ML (R$ ${alvo.toFixed(2)}); margem ${pior.toFixed(1)}% (ref. ${refDoPior.toFixed(1)}%)`
-            : `ML barrou R$ ${alvo.toFixed(2)}; aceita R$ ${preco.toFixed(2)}; margem ${pior.toFixed(1)}% dentro da trava de ${cfgRobo.trava_pp} p.p. (ref. ${refDoPior.toFixed(1)}%)`;
+        const margTxt = `margem ${pior.toFixed(1)}% (ref. ${refDoPior.toFixed(1)}%)`;
+        const motivo =
+          nivel === "alvo"
+            ? `Entra no preço a anunciar (${brl2(preco)}); ${margTxt}`
+            : nivel === "desconto"
+              ? `ML não aceitou ${brl2(alvoT)}; entra em ${brl2(preco)} (−${descAplicado.toFixed(1)}%, dentro do máx. de ${descUsado}%); ${margTxt}`
+              : `ML exigiu preço maior que ${brl2(alvoT)}; entra em ${brl2(preco)} (até o teto ${brl2(teto)}); ${margTxt}`;
 
         const ins = (await sql`
           INSERT INTO robo_acoes
