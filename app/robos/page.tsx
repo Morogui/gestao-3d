@@ -485,13 +485,40 @@ export default function RobosPage() {
     setRodando(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/robos/promocoes-ml/executar", { method: "POST" });
-      const j = await r.json();
-      if (!r.ok) setMsg(j.error ?? "Erro ao rodar");
-      else
-        setMsg(
-          `Rodou: ${j.candidatosLidos} candidatos em ${j.promocoesLidas} promoções · ${j.propostas} propostas · ${j.executadas} executadas · ${j.erros} erros${j.parcial ? " (parcial)" : ""}`
-        );
+      // Repete a rodada sozinho até terminar tudo (cada chamada tem limite de tempo no servidor).
+      let propostas = 0;
+      let executadas = 0;
+      let erros = 0;
+      let candidatos = 0;
+      let promocoes = 0;
+      let semProgresso = 0;
+      for (let rodada = 1; rodada <= 40; rodada++) {
+        const r = await fetch("/api/robos/promocoes-ml/executar", { method: "POST" });
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !j) {
+          setMsg((j && (j.error ?? j.erro)) ?? `Erro ao rodar (rodada ${rodada}). Clique de novo para continuar de onde parou.`);
+          return;
+        }
+        propostas += j.propostas;
+        executadas += j.executadas;
+        erros += j.erros;
+        candidatos = j.candidatosLidos;
+        promocoes = j.promocoesLidas;
+        const feitas = j.propostas + j.executadas + j.erros;
+        semProgresso = feitas === 0 ? semProgresso + 1 : 0;
+        const total = `${candidatos} candidatos em ${promocoes} promoções · ${propostas} propostas · ${executadas} executadas · ${erros} erros`;
+        if (!j.parcial) {
+          setMsg(`Terminou (${rodada} rodada${rodada > 1 ? "s" : ""}): ${total}`);
+          return;
+        }
+        if (semProgresso >= 3) {
+          setMsg(`Parou sem avanço: ${total}. O restante está ignorado pelas regras (veja o resumo da última rodada).`);
+          return;
+        }
+        setMsg(`Rodando… rodada ${rodada}: ${total}`);
+        carregar();
+      }
+      setMsg("Chegou a 40 rodadas; clique em Rodar agora de novo para continuar.");
     } finally {
       setRodando(false);
       carregar();
@@ -593,8 +620,7 @@ export default function RobosPage() {
 
             <p className="mt-3 text-xs text-gray-500">
               Desconto máximo permitido: <b className="text-gray-800">{String(r.config.desconto_max_pct ?? 0).replace(".", ",")}%</b> abaixo
-              do Preço a anunciar · Oferta relâmpago: <b className="text-gray-800">{String(r.config.desconto_max_relampago_pct ?? 0).replace(".", ",")}%</b> · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Máx.{" "}
-              <b className="text-gray-800">{String(r.config.max_acoes_por_execucao ?? 40)}</b> ações por rodada
+              do Preço a anunciar · Oferta relâmpago: <b className="text-gray-800">{String(r.config.desconto_max_relampago_pct ?? 0).replace(".", ",")}%</b> · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Sem limite de ações: roda até terminar
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
           </section>
