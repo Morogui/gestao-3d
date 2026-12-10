@@ -139,16 +139,27 @@ function margemNoPreco(l: LinhaPreco, preco: number, cfg: ConfigPrecificacao, re
 }
 
 // SKUs de um anuncio (item inteiro ou cada variacao), via multiget do ML.
-async function skusDosItens(ids: string[], token: string): Promise<Map<string, { titulo: string; skus: string[] }>> {
-  const out = new Map<string, { titulo: string; skus: string[] }>();
+async function skusDosItens(
+  ids: string[],
+  token: string
+): Promise<Map<string, { titulo: string; skus: string[]; erro?: number }>> {
+  const out = new Map<string, { titulo: string; skus: string[]; erro?: number }>();
+  const ATTR = "id,title,seller_custom_field,variations,attributes";
   for (let i = 0; i < ids.length; i += 20) {
     const lote = ids.slice(i, i + 20);
-    const r = await mlFetch(
-      `/items?ids=${lote.join(",")}&attributes=id,title,seller_custom_field,variations,attributes`,
-      token
-    );
-    if (!Array.isArray(r.json)) continue;
-    for (const e of r.json) {
+    let itens: any[] = [];
+    const r = await mlFetch(`/items?ids=${lote.join(",")}&attributes=${ATTR}`, token);
+    if (Array.isArray(r.json) && r.status < 400) {
+      itens = r.json;
+    } else {
+      // O multiget falha o lote inteiro (ex.: 403) se 1 anuncio nao puder ser lido; busca um a um.
+      for (const id of lote) {
+        const u = await mlFetch(`/items/${id}?attributes=${ATTR}`, token);
+        if (u.status < 400 && u.json?.id) itens.push({ code: 200, body: u.json });
+        else out.set(id, { titulo: "", skus: [], erro: u.status || 0 });
+      }
+    }
+    for (const e of itens) {
       const b = e?.body;
       if (!b?.id) continue;
       const skus: string[] = [];
@@ -309,6 +320,10 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           continue;
         }
         const info = skusPorItem.get(c.id);
+        if (info?.erro) {
+          contar(resumo.ignorados, `anúncio ilegível na API do ML (HTTP ${info.erro})`);
+          continue;
+        }
         if (!info || !info.skus.length) {
           contar(resumo.ignorados, "anúncio sem SKU");
           continue;
@@ -488,10 +503,20 @@ export async function executarAcao(
     promotion_type: a.promocao_tipo,
     deal_price: Number(a.preco_proposto),
   };
-  const r = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
+  let r = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
     method: "POST",
     body: JSON.stringify(body),
   });
+  // Oferta relampago exige estoque da oferta dentro de uma faixa ("Stock must be between X and Y"): reenvia com o maximo da faixa.
+  if (r.status === 400) {
+    const m = /[Ss]tock must be between (\d+) and (\d+)/.exec(JSON.stringify(r.json ?? ""));
+    if (m) {
+      r = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
+        method: "POST",
+        body: JSON.stringify({ ...body, stock: Number(m[2]) }),
+      });
+    }
+  }
   if (r.status >= 200 && r.status < 300) {
     const desfazer = {
       method: "DELETE",
