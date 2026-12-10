@@ -30,6 +30,11 @@ async function garantirColunas() {
   await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS ml_link TEXT`;
   await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS ml_status TEXT`;
   await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS ml_erro TEXT`;
+  // 'manual' (você preenche no ML) ou 'robo' (o robô preenche); data_forcada = true quando você
+  // escolheu a data em vez de usar a sugerida pela produção.
+  await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS agendamento_modo TEXT`;
+  await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS data_forcada BOOLEAN`;
+  await sql`ALTER TABLE full_envios ADD COLUMN IF NOT EXISTS pronto_previsto DATE`;
 }
 
 async function mlFetch(path: string, token: string, init?: RequestInit) {
@@ -112,9 +117,12 @@ export async function GET() {
   const [pend, janela, maq] = await Promise.all([carregarPlanejados(), janelaAprendida(), maquinasAtivas()]);
   const hoje = todaySP();
   const meta = (await sql`
-    SELECT id, pre_agendado_em, ml_process_id, ml_inbound_id, ml_link, ml_status, ml_erro
+    SELECT id, pre_agendado_em, ml_process_id, ml_inbound_id, ml_link, ml_status, ml_erro,
+           agendamento_modo, data_forcada, pronto_previsto
     FROM full_envios WHERE status = 'pendente'
   `) as any[];
+  const modo = (meta.find((m) => m.agendamento_modo)?.agendamento_modo as string | undefined) ?? null;
+  const dataForcada = meta.some((m) => m.data_forcada);
   const metaPorId = new Map(meta.map((m) => [m.id as number, m]));
 
   // horas por placa (sem repetir a mesma placa em vários envios)
@@ -147,6 +155,8 @@ export async function GET() {
   const primeiro = meta.find((m) => m.ml_process_id) ?? null;
   return NextResponse.json({
     hoje,
+    modo,
+    dataForcada,
     itens,
     totalUnidades: itens.reduce((a, i) => a + i.quantidade, 0),
     preAgendado: itens.length > 0 && itens.every((i) => i.preAgendado),
@@ -172,8 +182,20 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   await garantirColunas();
-  const body = (await request.json().catch(() => ({}))) as { acao?: string };
+  const body = (await request.json().catch(() => ({}))) as { acao?: string; [k: string]: unknown };
   const acao = body.acao;
+
+  if (acao === "definir-modo") {
+    const b = body as { modo?: string; dataForcada?: boolean; prontoPrevisto?: string | null };
+    const modo = b.modo === "robo" ? "robo" : "manual";
+    const pronto = b.prontoPrevisto && /^\d{4}-\d{2}-\d{2}$/.test(b.prontoPrevisto) ? b.prontoPrevisto : null;
+    await sql`
+      UPDATE full_envios
+      SET agendamento_modo = ${modo}, data_forcada = ${!!b.dataForcada}, pronto_previsto = ${pronto}
+      WHERE status = 'pendente' AND agendamento_modo IS NULL
+    `;
+    return NextResponse.json({ ok: true });
+  }
 
   if (acao === "pre-agendar" || acao === "desfazer-pre-agendamento") {
     if (acao === "pre-agendar") {
