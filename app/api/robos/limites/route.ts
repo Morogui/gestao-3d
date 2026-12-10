@@ -4,7 +4,7 @@ import { sql } from "@/lib/db";
 import { getValidMLAccessToken } from "@/lib/ml-auth";
 import { GET as getPrecificacaoProdutos } from "@/app/api/precificacao/produtos/route";
 import { ConfigPrecificacao, DEFAULT_CONFIG_PRECIFICACAO, calcularML } from "@/lib/precificacao";
-import { ensureRobosTables } from "@/lib/robos/schema";
+import { CONFIG_PADRAO_PROMOCOES_ML, ensureRobosTables } from "@/lib/robos/schema";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -168,8 +168,12 @@ export async function GET() {
   await ensureRobosTables();
   const [resp, cfg, api] = await Promise.all([getPrecificacaoProdutos(), carregarConfigPrecificacao(), precosDaApi()]);
   const lista = (await resp.json()) as any[];
-  const lims = (await sql`SELECT sku_norm, preco_min, preco_max FROM robo_promo_limites`) as any[];
+  const lims = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct FROM robo_promo_limites`) as any[];
   const mapa = new Map(lims.map((l) => [l.sku_norm as string, l]));
+  const roboRows = (await sql`SELECT config FROM robos WHERE slug = 'promocoes-ml'`) as any[];
+  const descMaxGlobal = Number(
+    (roboRows[0]?.config as any)?.desconto_max_pct ?? CONFIG_PADRAO_PROMOCOES_ML.desconto_max_pct
+  );
   const skus = lista
     .filter((p) => p.sku && p.ativoML !== false)
     .map((p) => {
@@ -212,10 +216,11 @@ export async function GET() {
         precoPrecificacao: Number(p.precoVendaML ?? 0),
         precoMin: l?.preco_min != null ? Number(l.preco_min) : null,
         precoMax: l?.preco_max != null ? Number(l.preco_max) : null,
+        descMaxPct: l?.desc_max_pct != null ? Number(l.desc_max_pct) : null,
       };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku));
-  return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra });
+  return NextResponse.json({ skus, erroApi: api.erro, amostraApi: api.amostra, descMaxGlobal });
 }
 
 // Grava o preço do ML como preço de venda ML da Precificação: { sku, preco }. Só mexe nesse campo.
@@ -243,24 +248,34 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ error: "SKU não encontrado na Precificação" }, { status: 404 });
 }
 
-// Salva (ou limpa) a faixa de um SKU: { sku, precoMin, precoMax } (null = sem limite).
+// Salva (ou limpa) a faixa de um SKU: { sku, precoMin, precoMax, descMaxPct } (null = sem limite).
+// precoMin = "Preço a anunciar"; descMaxPct = desconto máximo permitido só para este SKU
+// (vazio = vale o desconto máximo geral do robô).
 export async function PUT(request: NextRequest) {
   await ensureRobosTables();
-  const b = (await request.json()) as { sku?: string; precoMin?: number | null; precoMax?: number | null };
+  const b = (await request.json()) as {
+    sku?: string;
+    precoMin?: number | null;
+    precoMax?: number | null;
+    descMaxPct?: number | null;
+  };
   if (!b.sku) return NextResponse.json({ error: "sku obrigatório" }, { status: 400 });
   const min = b.precoMin != null && Number(b.precoMin) > 0 ? Number(b.precoMin) : null;
   const max = b.precoMax != null && Number(b.precoMax) > 0 ? Number(b.precoMax) : null;
+  const desc =
+    b.descMaxPct != null && Number(b.descMaxPct) >= 0 && Number(b.descMaxPct) <= 90 ? Number(b.descMaxPct) : null;
   if (min != null && max != null && min > max) {
     return NextResponse.json({ error: "O preço mínimo não pode ser maior que o máximo" }, { status: 400 });
   }
-  if (min == null && max == null) {
+  if (min == null && max == null && desc == null) {
     await sql`DELETE FROM robo_promo_limites WHERE sku_norm = ${norm(b.sku)}`;
   } else {
     await sql`
-      INSERT INTO robo_promo_limites (sku_norm, sku, preco_min, preco_max, atualizado_em)
-      VALUES (${norm(b.sku)}, ${b.sku}, ${min}, ${max}, now())
+      INSERT INTO robo_promo_limites (sku_norm, sku, preco_min, preco_max, desc_max_pct, atualizado_em)
+      VALUES (${norm(b.sku)}, ${b.sku}, ${min}, ${max}, ${desc}, now())
       ON CONFLICT (sku_norm) DO UPDATE
-      SET sku = EXCLUDED.sku, preco_min = EXCLUDED.preco_min, preco_max = EXCLUDED.preco_max, atualizado_em = now()
+      SET sku = EXCLUDED.sku, preco_min = EXCLUDED.preco_min, preco_max = EXCLUDED.preco_max,
+          desc_max_pct = EXCLUDED.desc_max_pct, atualizado_em = now()
     `;
   }
   return NextResponse.json({ ok: true });
