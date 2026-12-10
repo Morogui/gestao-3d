@@ -252,8 +252,12 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     const jaFeitas = new Set(tratadas.map((r) => `${r.alvo}|${r.promocao_id}`));
 
     let acoesNaRodada = 0;
+    // Reparte o limite da rodada entre as promoções para uma só não consumir tudo
+    const elegiveis = promos.filter((p) => cfgRobo.tipos_permitidos.includes(p.type)).length || 1;
+    const limitePorPromo = Math.max(3, Math.ceil(cfgRobo.max_acoes_por_execucao / elegiveis));
 
     for (const promo of promos) {
+      let acoesNestaPromo = 0;
       if (Date.now() - inicio > ORCAMENTO_MS) {
         resumo.parcial = true;
         break;
@@ -299,6 +303,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           resumo.parcial = true;
           break;
         }
+        if (acoesNestaPromo >= limitePorPromo) break;
         if (jaFeitas.has(`${c.id}|${promo.id}`)) {
           resumo.jaTratados++;
           continue;
@@ -438,6 +443,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           RETURNING id
         `) as any[];
         acoesNaRodada++;
+        acoesNestaPromo++;
         jaFeitas.add(`${c.id}|${promo.id}`);
 
         if (robo.modo === "autonomo") {
