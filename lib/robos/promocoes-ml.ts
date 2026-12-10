@@ -33,7 +33,7 @@ import {
 
 const API = "https://api.mercadolibre.com";
 const SLUG = "promocoes-ml";
-const ORCAMENTO_MS = 50_000;
+const ORCAMENTO_MS = 42_000;
 
 function norm(s: string): string {
   return s
@@ -153,11 +153,11 @@ async function skusDosItens(
       itens = r.json;
     } else {
       // O multiget falha o lote inteiro (ex.: 403) se 1 anuncio nao puder ser lido; busca um a um.
-      for (const id of lote) {
-        const u = await mlFetch(`/items/${id}?attributes=${ATTR}`, token);
+      const us = await Promise.all(lote.map((id) => mlFetch(`/items/${id}?attributes=${ATTR}`, token)));
+      us.forEach((u, k) => {
         if (u.status < 400 && u.json?.id) itens.push({ code: 200, body: u.json });
-        else out.set(id, { titulo: "", skus: [], erro: u.status || 0 });
-      }
+        else out.set(lote[k], { titulo: "", skus: [], erro: u.status || 0 });
+      });
     }
     for (const e of itens) {
       const b = e?.body;
@@ -257,18 +257,28 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
 
     const tratadas = (await sql`
       SELECT alvo, promocao_id FROM robo_acoes
-      WHERE robo_slug = ${SLUG} AND status IN ('proposta','executada','recusada')
-        AND criado_em > now() - interval '7 days'
+      WHERE robo_slug = ${SLUG}
+        AND ((status IN ('proposta','executada','recusada') AND criado_em > now() - interval '7 days')
+          OR (status = 'erro' AND criado_em > now() - interval '12 hours'))
     `) as any[];
     const jaFeitas = new Set(tratadas.map((r) => `${r.alvo}|${r.promocao_id}`));
 
-    let acoesNaRodada = 0;
-    // Reparte o limite da rodada entre as promoções para uma só não consumir tudo
-    const elegiveis = promos.filter((p) => cfgRobo.tipos_permitidos.includes(p.type)).length || 1;
-    const limitePorPromo = Math.max(3, Math.ceil(cfgRobo.max_acoes_por_execucao / elegiveis));
+    // Sem limite de ações por rodada: o robô processa tudo e só para pelo tempo da função
+    // (resumo.parcial = true). A tela repete a rodada sozinha até terminar.
+    // Execuções no ML (modo autônomo) saem em lotes paralelos para caber no tempo.
+    const fila: number[] = [];
+    const descarregar = async () => {
+      while (fila.length) {
+        const lote = fila.splice(0, 6);
+        const rs = await Promise.all(lote.map((id) => executarAcao(id, tk.accessToken)));
+        for (const r of rs) {
+          if (r.ok) resumo.executadas++;
+          else resumo.erros++;
+        }
+      }
+    };
 
     for (const promo of promos) {
-      let acoesNestaPromo = 0;
       if (Date.now() - inicio > ORCAMENTO_MS) {
         resumo.parcial = true;
         break;
@@ -310,11 +320,10 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
       );
 
       for (const c of candidatos) {
-        if (acoesNaRodada >= cfgRobo.max_acoes_por_execucao) {
+        if (Date.now() - inicio > ORCAMENTO_MS) {
           resumo.parcial = true;
           break;
         }
-        if (acoesNestaPromo >= limitePorPromo) break;
         if (jaFeitas.has(`${c.id}|${promo.id}`)) {
           resumo.jaTratados++;
           continue;
@@ -457,19 +466,18 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
              'proposta', ${JSON.stringify(detalhes)}::jsonb)
           RETURNING id
         `) as any[];
-        acoesNaRodada++;
-        acoesNestaPromo++;
         jaFeitas.add(`${c.id}|${promo.id}`);
 
         if (robo.modo === "autonomo") {
-          const r = await executarAcao(ins[0].id as number, tk.accessToken);
-          if (r.ok) resumo.executadas++;
-          else resumo.erros++;
+          fila.push(ins[0].id as number);
+          if (fila.length >= 6) await descarregar();
         } else {
           resumo.propostas++;
         }
       }
+      await descarregar();
     }
+    await descarregar();
 
     await sql`UPDATE robo_execucoes SET terminou_em = now(), resumo = ${JSON.stringify(resumo)}::jsonb WHERE id = ${execId}`;
     await sql`UPDATE robos SET ultima_execucao = now(), ultimo_resumo = ${JSON.stringify(resumo)}::jsonb WHERE slug = ${SLUG}`;
