@@ -258,12 +258,14 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     resumo.promocoesLidas = promos.length;
 
     const tratadas = (await sql`
-      SELECT alvo, promocao_id FROM robo_acoes
+      SELECT alvo, promocao_id, detalhes->>'ref_id' AS ref FROM robo_acoes
       WHERE robo_slug = ${SLUG}
         AND ((status IN ('proposta','executada','recusada') AND criado_em > now() - interval '7 days')
           OR (status = 'erro' AND criado_em > now() - interval '12 hours'))
     `) as any[];
-    const jaFeitas = new Set(tratadas.map((r) => `${r.alvo}|${r.promocao_id}`));
+    // Oferta relâmpago tem vários horários por anúncio (cada um com seu ref_id): a chave inclui o horário.
+    const chaveFeita = (alvo: string, promoId: string, ref: string | null | undefined) => `${alvo}|${promoId}|${ref ?? ""}`;
+    const jaFeitas = new Set(tratadas.map((r) => chaveFeita(r.alvo, String(r.promocao_id), r.ref)));
 
     // Sem limite de ações por rodada: o robô processa tudo e só para pelo tempo da função
     // (resumo.parcial = true). A tela repete a rodada sozinha até terminar.
@@ -341,7 +343,8 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           resumo.parcial = true;
           break;
         }
-        if (jaFeitas.has(`${c.id}|${promo.id}`)) {
+        const refHorario = promo.type === "LIGHTNING" ? (c.ref_id ?? null) : null;
+        if (jaFeitas.has(chaveFeita(c.id, String(promo.id), refHorario))) {
           resumo.jaTratados++;
           continue;
         }
@@ -466,6 +469,8 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
 
         const descAplicado = alvoT > 0 ? (1 - preco / alvoT) * 100 : 0;
         const detalhes = {
+          ref_id: refHorario,
+          horario: promo.type === "LIGHTNING" ? { inicio: c.start_date ?? null, fim: c.finish_date ?? null } : null,
           offer_id: c.offer_id ?? null,
           preco_ml_oferecido: c.price != null ? Number(c.price) : null,
           preco_fallback: precoFallback,
@@ -499,7 +504,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
              'proposta', ${JSON.stringify(detalhes)}::jsonb)
           RETURNING id
         `) as any[];
-        jaFeitas.add(`${c.id}|${promo.id}`);
+        jaFeitas.add(chaveFeita(c.id, String(promo.id), refHorario));
 
         if (robo.modo === "autonomo") {
           fila.push(ins[0].id as number);
@@ -586,6 +591,27 @@ export async function executarAcao(
     return { ok: true };
   }
   const erro = `ML HTTP ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}`;
+  // Relâmpago com vários horários: se o ML diz que "já existe", reenvia indicando o horário (ref_id) escolhido.
+  if (r.status === 400 && det.ref_id && /OFFER_ALREADY_EXISTS/.test(JSON.stringify(r.json ?? ""))) {
+    for (const extra of [{ offer_id: det.ref_id }, { ref_id: det.ref_id }]) {
+      const r3 = await mlFetch(`/seller-promotions/items/${a.alvo}?app_version=v2`, token, {
+        method: "POST",
+        body: JSON.stringify({ ...body, ...extra }),
+      });
+      if (r3.status >= 200 && r3.status < 300) {
+        const desfazer2 = {
+          method: "DELETE",
+          path: `/seller-promotions/items/${a.alvo}?promotion_id=${a.promocao_id}&promotion_type=${a.promocao_tipo}&app_version=v2`,
+        };
+        await sql`
+          UPDATE robo_acoes SET status = 'executada', decidido_em = now(), desfazer = ${JSON.stringify(desfazer2)}::jsonb,
+            detalhes = COALESCE(detalhes, '{}'::jsonb) || ${JSON.stringify({ resposta_ml: r3.json, horario_enviado_como: Object.keys(extra)[0] })}::jsonb
+          WHERE id = ${id}
+        `;
+        return { ok: true };
+      }
+    }
+  }
   // Anúncio que já está em outra oferta relâmpago: não é erro, só pula (fica como "recusada").
   if (r.status === 400 && /OFFER_ALREADY_EXISTS/.test(JSON.stringify(r.json ?? ""))) {
     await sql`
