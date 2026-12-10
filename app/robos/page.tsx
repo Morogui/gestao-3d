@@ -62,6 +62,7 @@ interface SkuLimite {
   precoMin: number | null;
   precoMax: number | null;
   descMaxPct: number | null;
+  precoRelampago: number | null;
 }
 
 // Regras de preço do robô por SKU:
@@ -110,7 +111,7 @@ function LimitesSkus() {
     return Number.isFinite(n) && n >= 0 && n <= 90 ? n : null;
   };
 
-  async function salvar(s: SkuLimite, campo: "precoMin" | "precoMax" | "descMaxPct", valor: string) {
+  async function salvar(s: SkuLimite, campo: "precoMin" | "precoMax" | "descMaxPct" | "precoRelampago", valor: string) {
     const novoValor = campo === "descMaxPct" ? numPct(valor) : num(valor);
     if (novoValor === s[campo]) return;
     const novo = { ...s, [campo]: novoValor };
@@ -119,7 +120,13 @@ function LimitesSkus() {
     const r = await fetch("/api/robos/limites", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sku: s.sku, precoMin: novo.precoMin, precoMax: novo.precoMax, descMaxPct: novo.descMaxPct }),
+      body: JSON.stringify({
+        sku: s.sku,
+        precoMin: novo.precoMin,
+        precoMax: novo.precoMax,
+        descMaxPct: novo.descMaxPct,
+        precoRelampago: novo.precoRelampago,
+      }),
     });
     if (!r.ok) setErro(`${s.sku}: ${(await r.json()).error ?? "erro ao salvar"}`);
     await carregar();
@@ -182,7 +189,7 @@ function LimitesSkus() {
           fetch("/api/robos/limites", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ sku: s.sku, precoMin: s.precoMin, precoMax: s.precoMax, descMaxPct: n }),
+            body: JSON.stringify({ sku: s.sku, precoMin: s.precoMin, precoMax: s.precoMax, descMaxPct: n, precoRelampago: s.precoRelampago }),
           })
         )
       );
@@ -236,6 +243,7 @@ function LimitesSkus() {
               precoMin: s.precoPrecificacao,
               precoMax: s.precoMax != null && s.precoMax < s.precoPrecificacao ? null : s.precoMax,
               descMaxPct: s.descMaxPct,
+              precoRelampago: s.precoRelampago,
             }),
           })
         )
@@ -364,6 +372,7 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Margem pior cenário</th>
               <th className="px-3 py-2 text-right">Preço a anunciar</th>
               <th className="px-3 py-2 text-right">Desc. máx. %</th>
+              <th className="px-3 py-2 text-right">Preço relâmpago</th>
               <th className="px-3 py-2 text-right">Preço mínimo possível</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
@@ -400,6 +409,17 @@ function LimitesSkus() {
                       placeholder={String(descGlobal).replace(".", ",")}
                       onBlur={(e) => salvar(s, "descMaxPct", e.target.value)}
                       className="w-16 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
+                    />
+                  </td>
+                  <td className="px-3 py-1 text-right">
+                    <input
+                      key={`${s.sku}-rel-${s.precoRelampago ?? ""}`}
+                      defaultValue={fmt(s.precoRelampago)}
+                      inputMode="decimal"
+                      placeholder="—"
+                      title="Preço que o robô usa só em oferta relâmpago deste SKU (vazio = usa o Preço a anunciar)"
+                      onBlur={(e) => salvar(s, "precoRelampago", e.target.value)}
+                      className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
                   </td>
                   <td className="valor-sensivel px-3 py-1.5 text-right text-gray-700">{piso != null ? brl(piso) : "-"}</td>
@@ -578,7 +598,7 @@ export default function RobosPage() {
 
             <p className="mt-3 text-xs text-gray-500">
               Desconto máximo permitido: <b className="text-gray-800">{String(r.config.desconto_max_pct ?? 0).replace(".", ",")}%</b> abaixo
-              do Preço a anunciar · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Máx.{" "}
+              do Preço a anunciar · Oferta relâmpago: <b className="text-gray-800">{String(r.config.desconto_max_relampago_pct ?? 0).replace(".", ",")}%</b> · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Máx.{" "}
               <b className="text-gray-800">{String(r.config.max_acoes_por_execucao ?? 40)}</b> ações por rodada
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
