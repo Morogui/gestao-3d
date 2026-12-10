@@ -203,6 +203,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
   if (!robo.ativo) return { ok: false, motivo: "Robô desligado" };
   const cfgRobo = { ...CONFIG_PADRAO_PROMOCOES_ML, ...(robo.config as any) };
   const descMaxGlobal = Math.max(0, Number(cfgRobo.desconto_max_pct ?? 0) || 0);
+  const descMaxRelampago = Math.max(0, Number(cfgRobo.desconto_max_relampago_pct ?? 0) || 0);
 
   const exec = (await sql`
     INSERT INTO robo_execucoes (robo_slug, origem, modo) VALUES (${SLUG}, ${origem}, ${robo.modo}) RETURNING id
@@ -334,7 +335,8 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           const lim = limites.get(norm(info.skus[i]));
           const tetoI = Math.min(l.precoML, lim?.max ?? Infinity);
           const tI = Math.min(lim?.min ?? l.precoML, tetoI);
-          const descI = lim?.desc != null ? lim.desc : descMaxGlobal;
+          const descBase = lim?.desc != null ? lim.desc : descMaxGlobal;
+          const descI = promo.type === "LIGHTNING" ? Math.max(descBase, descMaxRelampago) : descBase;
           const pisoI = tI * (1 - descI / 100);
           alvoT = Math.max(alvoT, tI);
           teto = Math.max(teto, tetoI);

@@ -50,6 +50,9 @@ export const CONFIG_PADRAO_PROMOCOES_ML = {
   // o ML nao aceita o preco a anunciar. 0 = nunca desce do preco a anunciar.
   // Cada SKU pode ter o proprio valor (coluna desc_max_pct em robo_promo_limites).
   desconto_max_pct: 0,
+  // Desconto maximo especifico para OFERTA RELAMPAGO (LIGHTNING). Pode ser maior que o geral.
+  // Em LIGHTNING vale o maior entre este e o desconto do SKU/geral.
+  desconto_max_relampago_pct: 0,
   // (legado) trava relativa de margem; nao e mais usada pelo robo.
   trava_pp: 4,
   // Piso absoluto: nunca entra com margem abaixo disso.
