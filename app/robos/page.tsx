@@ -72,6 +72,9 @@ function LimitesSkus() {
   const [skus, setSkus] = useState<SkuLimite[]>([]);
   const [descGlobal, setDescGlobal] = useState<number>(0);
   const [descGlobalTxt, setDescGlobalTxt] = useState<string>("0");
+  const [descRelampago, setDescRelampago] = useState<number>(0);
+  const [descRelampagoTxt, setDescRelampagoTxt] = useState<string>("0");
+  const [massaTxt, setMassaTxt] = useState<string>("");
   const [busca, setBusca] = useState("");
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -85,6 +88,10 @@ function LimitesSkus() {
       if (typeof j.descMaxGlobal === "number" && !Number.isNaN(j.descMaxGlobal)) {
         setDescGlobal(j.descMaxGlobal);
         setDescGlobalTxt(String(j.descMaxGlobal).replace(".", ","));
+      }
+      if (typeof j.descMaxRelampago === "number" && !Number.isNaN(j.descMaxRelampago)) {
+        setDescRelampago(j.descMaxRelampago);
+        setDescRelampagoTxt(String(j.descMaxRelampago).replace(".", ","));
       }
     }
   }, []);
@@ -136,6 +143,53 @@ function LimitesSkus() {
     else setAviso(`Desconto máximo geral salvo: ${String(n).replace(".", ",")}%`);
     await carregar();
     setSalvando(null);
+  }
+
+  async function salvarDescRelampago() {
+    const n = numPct(descRelampagoTxt) ?? 0;
+    if (n === descRelampago) {
+      setDescRelampagoTxt(String(n).replace(".", ","));
+      return;
+    }
+    setSalvando("relampago");
+    setErro(null);
+    const r = await fetch("/api/robos", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slug: "promocoes-ml", config: { desconto_max_relampago_pct: n } }),
+    });
+    if (!r.ok) setErro("Não foi possível salvar o desconto da oferta relâmpago");
+    else setAviso(`Desconto máximo da oferta relâmpago salvo: ${String(n).replace(".", ",")}%`);
+    await carregar();
+    setSalvando(null);
+  }
+
+  // Aplica o mesmo "Desc. máx. %" a todos os SKUs (vazio = volta a usar o geral).
+  async function aplicarDescEmMassa() {
+    const vazio = !massaTxt.trim();
+    const n = vazio ? null : numPct(massaTxt);
+    if (!vazio && n == null) {
+      setErro("Valor inválido (use 0 a 90).");
+      return;
+    }
+    if (!confirm(vazio ? `Limpar o desconto por SKU de ${skus.length} SKUs (passam a usar o geral)?` : `Aplicar ${massaTxt}% de desconto máximo a ${skus.length} SKUs?`)) return;
+    setSalvando("massa");
+    setErro(null);
+    setAviso(null);
+    for (let i = 0; i < skus.length; i += 8) {
+      await Promise.all(
+        skus.slice(i, i + 8).map((s) =>
+          fetch("/api/robos/limites", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sku: s.sku, precoMin: s.precoMin, precoMax: s.precoMax, descMaxPct: n }),
+          })
+        )
+      );
+    }
+    await carregar();
+    setSalvando(null);
+    setAviso(vazio ? "Desconto por SKU limpo em todos." : `${massaTxt}% aplicado a ${skus.length} SKUs.`);
   }
 
   async function usarNaPrecificacao(s: SkuLimite) {
@@ -226,6 +280,49 @@ function LimitesSkus() {
             <span className="pr-2 text-xs text-gray-500">%</span>
           </div>
           {salvando === "global" && <span className="text-xs text-yellow-500">salvando…</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="desc-relampago" className="text-xs font-medium text-gray-800">
+            Oferta relâmpago
+          </label>
+          <div className="flex items-center rounded border border-gray-200">
+            <input
+              id="desc-relampago"
+              value={descRelampagoTxt}
+              onChange={(e) => setDescRelampagoTxt(e.target.value)}
+              onBlur={salvarDescRelampago}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+              inputMode="decimal"
+              className="w-14 bg-transparent px-2 py-1 text-right text-xs text-gray-900"
+            />
+            <span className="pr-2 text-xs text-gray-500">%</span>
+          </div>
+          {salvando === "relampago" && <span className="text-xs text-yellow-500">salvando…</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="desc-massa" className="text-xs font-medium text-gray-800">
+            Aplicar a todos os SKUs
+          </label>
+          <div className="flex items-center rounded border border-gray-200">
+            <input
+              id="desc-massa"
+              value={massaTxt}
+              onChange={(e) => setMassaTxt(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && aplicarDescEmMassa()}
+              inputMode="decimal"
+              placeholder="—"
+              className="w-14 bg-transparent px-2 py-1 text-right text-xs text-gray-900"
+            />
+            <span className="pr-2 text-xs text-gray-500">%</span>
+          </div>
+          <button
+            type="button"
+            disabled={salvando != null}
+            onClick={aplicarDescEmMassa}
+            className="rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50"
+          >
+            {salvando === "massa" ? "Aplicando..." : "Aplicar"}
+          </button>
         </div>
         <span className="hidden h-5 w-px bg-gray-200 sm:block" />
         <button
