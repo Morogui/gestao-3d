@@ -129,6 +129,8 @@ export async function ensureRobosTables() {
     )
   `;
   await sql`ALTER TABLE robo_promo_limites ADD COLUMN IF NOT EXISTS desc_max_pct NUMERIC(5,2)`;
+  // Preço que o robô deve usar só em OFERTA RELÂMPAGO (LIGHTNING) para este SKU (vazio = usa o Preço a anunciar).
+  await sql`ALTER TABLE robo_promo_limites ADD COLUMN IF NOT EXISTS preco_relampago NUMERIC(12,2)`;
   const cfg = JSON.stringify(CONFIG_PADRAO_PROMOCOES_ML);
   await sql`
     INSERT INTO robos (slug, nome, descricao, ativo, modo, config)

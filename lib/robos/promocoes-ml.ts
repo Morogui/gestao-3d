@@ -226,14 +226,15 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     const tk = await getValidMLAccessToken();
     if (!tk) throw new Error("ML desconectado");
     const [precos, cfgPreco] = await Promise.all([carregarPrecificacao(), carregarConfigPrecificacao()]);
-    const limRows = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct FROM robo_promo_limites`) as any[];
-    const limites = new Map<string, { min: number | null; max: number | null; desc: number | null }>(
+    const limRows = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct, preco_relampago FROM robo_promo_limites`) as any[];
+    const limites = new Map<string, { min: number | null; max: number | null; desc: number | null; rel: number | null }>(
       limRows.map((r) => [
         r.sku_norm as string,
         {
           min: r.preco_min != null ? Number(r.preco_min) : null,
           max: r.preco_max != null ? Number(r.preco_max) : null,
           desc: r.desc_max_pct != null ? Number(r.desc_max_pct) : null,
+          rel: r.preco_relampago != null ? Number(r.preco_relampago) : null,
         },
       ])
     );
@@ -334,7 +335,9 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           const l = ls[i];
           const lim = limites.get(norm(info.skus[i]));
           const tetoI = Math.min(l.precoML, lim?.max ?? Infinity);
-          const tI = Math.min(lim?.min ?? l.precoML, tetoI);
+          // Em oferta relâmpago, vale o "Preço relâmpago" do SKU (se preenchido); senão o Preço a anunciar.
+          const relI = promo.type === "LIGHTNING" && lim?.rel != null ? lim.rel : null;
+          const tI = Math.min(relI ?? lim?.min ?? l.precoML, tetoI);
           const descBase = lim?.desc != null ? lim.desc : descMaxGlobal;
           const descI = promo.type === "LIGHTNING" ? Math.max(descBase, descMaxRelampago) : descBase;
           const pisoI = tI * (1 - descI / 100);
