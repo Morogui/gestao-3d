@@ -278,6 +278,20 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
       }
     };
 
+    // Modo autônomo: propostas antigas (feitas em Simulação) ainda pendentes também são executadas.
+    if (robo.modo === "autonomo") {
+      const pend = (await sql`SELECT id FROM robo_acoes WHERE robo_slug = ${SLUG} AND status = 'proposta' ORDER BY id`) as any[];
+      const ids = pend.map((r) => Number(r.id));
+      while (ids.length) {
+        if (Date.now() - inicio > ORCAMENTO_MS) {
+          resumo.parcial = true;
+          break;
+        }
+        fila.push(...ids.splice(0, 6));
+        await descarregar();
+      }
+    }
+
     for (const promo of promos) {
       if (Date.now() - inicio > ORCAMENTO_MS) {
         resumo.parcial = true;
