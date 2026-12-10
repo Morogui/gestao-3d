@@ -3,7 +3,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import PreAgendamentoFull from "@/components/PreAgendamentoFull";
 import { formatDiaBR, todaySP } from "@/lib/date";
 
 type Status = "loading" | "ready" | "erro" | "desconectado";
@@ -120,6 +119,8 @@ export default function FullPage() {
   // envio da semana (ex: toda sexta) de uma vez, revisando a
   // recomendação de cada SKU antes de confirmar a data de envio.
   const [mostrarAgendamento, setMostrarAgendamento] = useState(false);
+  const [modoAbrir, setModoAbrir] = useState<"manual" | "robo">("robo");
+  const [confirmandoLote, setConfirmandoLote] = useState(false);
 
   async function carregar() {
     try {
@@ -444,10 +445,10 @@ export default function FullPage() {
         <div>
           <h2 className="text-sm font-semibold text-gray-900">Agendamento semanal do Full</h2>
           <p className="mt-1 text-xs text-gray-500">
-            Monte o envio da semana de uma vez (ex: toda sexta-feira): revise a
-            recomendação de cada SKU e confirme a data que vai enviar. Os
-            produtos entram na lista &quot;Envios planejados&quot; abaixo já
-            como &quot;Agendado&quot;.
+            Monte o envio da semana de uma vez: o sistema mostra quando a produção
+            fica pronta e propõe a data; você pode forçar outra. Use &quot;Agendar
+            Full (robô)&quot; para eu preencher no ML ou &quot;Agendar Full manual&quot;
+            para preencher você mesmo.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -469,27 +470,64 @@ export default function FullPage() {
           </button>
           <button
             type="button"
-            onClick={() => setMostrarAgendamento(true)}
+            onClick={() => {
+              setModoAbrir("robo");
+              setMostrarAgendamento(true);
+            }}
             className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
           >
-            Agendar Full
+            Agendar Full (robô)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModoAbrir("manual");
+              setMostrarAgendamento(true);
+            }}
+            className="rounded-md border border-blue-600 px-3 py-1.5 text-xs font-medium text-blue-500 hover:bg-blue-600/10"
+          >
+            Agendar Full manual
           </button>
         </div>
       </div>
 
-      <PreAgendamentoFull onMudou={() => window.location.reload()} />
-
-      <EnviosPlanejados
-        linhas={linhas}
-        envios={enviosPendentes}
-        onCriar={criarEnvio}
-        onConfirmar={confirmarGrupo}
-        onEditar={editarGrupo}
-        onExcluir={excluirGrupo}
-      />
+      {enviosPendentes.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-white p-4 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-gray-600">
+            <b className="text-gray-900">Full agendado:</b>{" "}
+            {new Set(enviosPendentes.map((e) => e.grupoId ?? `i${e.id}`)).size} SKUs · envio em{" "}
+            {formatDiaBR(enviosPendentes.map((e) => String(e.dataLimite).slice(0, 10)).sort()[0])}. O estoque só baixa
+            quando você confirmar que enviou.
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={confirmandoLote}
+              onClick={async () => {
+                if (!confirm("Confirmar o envio do Full? O estoque físico será baixado agora.")) return;
+                setConfirmandoLote(true);
+                await confirmarGrupo(enviosPendentes.map((e) => e.id));
+                setConfirmandoLote(false);
+              }}
+              className="rounded-md bg-green-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+            >
+              {confirmandoLote ? "Confirmando..." : "Confirmar envio (baixa estoque)"}
+            </button>
+            <button
+              type="button"
+              disabled={confirmandoLote}
+              onClick={() => confirm("Cancelar o Full agendado?") && excluirGrupo(enviosPendentes.map((e) => e.id))}
+              className="rounded-md border border-gray-300 px-3 py-1.5 font-medium text-gray-600 disabled:opacity-50"
+            >
+              Cancelar agendamento
+            </button>
+          </div>
+        </div>
+      )}
 
       <AgendamentoFullPanel
         aberto={mostrarAgendamento}
+        modoInicial={modoAbrir}
         onFechar={() => setMostrarAgendamento(false)}
         grupos={gruposAgendamento}
         onConfirmar={confirmarAgendamento}
@@ -610,11 +648,13 @@ function ViabilidadeBadge({ envio }: { envio: EnvioFull }) {
 // que ele vai enviar esse Full, decidida depois de montar fisicamente).
 function AgendamentoFullPanel({
   aberto,
+  modoInicial,
   onFechar,
   grupos,
   onConfirmar,
 }: {
   aberto: boolean;
+  modoInicial: "manual" | "robo";
   onFechar: () => void;
   grupos: GrupoAgendamento[];
   onConfirmar: (
@@ -636,7 +676,7 @@ function AgendamentoFullPanel({
   // Previsão pela produção (09/12/2026): o sistema propõe a data em que o lote fica pronto;
   // você usa a sugerida ou força outra. Mesmo fluxo para agendamento manual e por robô.
   const [modoData, setModoData] = useState<"sugerida" | "forcar">("sugerida");
-  const [modoAgend, setModoAgend] = useState<"manual" | "robo">("manual");
+  const modoAgend = modoInicial;
   const [previsao, setPrevisao] = useState<{
     status: "idle" | "loading" | "ok" | "erro";
     prontoEm: string | null;
@@ -747,7 +787,6 @@ function AgendamentoFullPanel({
     setIncluidos(Object.fromEntries(grupos.map((g) => [g.chaveGrupo, true])));
     setDataEnvio(todaySP());
     setModoData("sugerida");
-    setModoAgend("manual");
     setCobertura("semana");
   }, [aberto, grupos]);
 
@@ -995,29 +1034,9 @@ function AgendamentoFullPanel({
                 </details>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-2">
-                <span className="text-xs font-medium text-gray-500">Como agendar no ML</span>
-                <div className="flex overflow-hidden rounded border border-gray-300">
-                  <button
-                    type="button"
-                    onClick={() => setModoAgend("manual")}
-                    className={
-                      "px-2.5 py-1.5 text-xs font-medium " +
-                      (modoAgend === "manual" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
-                    }
-                  >
-                    Manual (eu preencho)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModoAgend("robo")}
-                    className={
-                      "border-l border-gray-300 px-2.5 py-1.5 text-xs font-medium " +
-                      (modoAgend === "robo" ? "bg-gray-900 text-white" : "bg-white text-gray-600 hover:bg-gray-50")
-                    }
-                  >
-                    Robô (preenche no ML)
-                  </button>
-                </div>
+                <span className="rounded bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-white">
+                  {modoAgend === "manual" ? "Agendamento manual (eu preencho no ML)" : "Agendamento por robô (preenche no ML)"}
+                </span>
                 <span className="text-xs text-gray-500">
                   Data do agendamento: <b className="text-gray-800">{formatDiaBR(dataEfetiva)}</b>
                 </span>
