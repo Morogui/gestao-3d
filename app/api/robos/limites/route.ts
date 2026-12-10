@@ -168,7 +168,7 @@ export async function GET() {
   await ensureRobosTables();
   const [resp, cfg, api] = await Promise.all([getPrecificacaoProdutos(), carregarConfigPrecificacao(), precosDaApi()]);
   const lista = (await resp.json()) as any[];
-  const lims = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct FROM robo_promo_limites`) as any[];
+  const lims = (await sql`SELECT sku_norm, preco_min, preco_max, desc_max_pct, preco_relampago FROM robo_promo_limites`) as any[];
   const mapa = new Map(lims.map((l) => [l.sku_norm as string, l]));
   const roboRows = (await sql`SELECT config FROM robos WHERE slug = 'promocoes-ml'`) as any[];
   const descMaxGlobal = Number(
@@ -218,6 +218,7 @@ export async function GET() {
         precoMin: l?.preco_min != null ? Number(l.preco_min) : null,
         precoMax: l?.preco_max != null ? Number(l.preco_max) : null,
         descMaxPct: l?.desc_max_pct != null ? Number(l.desc_max_pct) : null,
+        precoRelampago: l?.preco_relampago != null ? Number(l.preco_relampago) : null,
       };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku));
@@ -259,8 +260,10 @@ export async function PUT(request: NextRequest) {
     precoMin?: number | null;
     precoMax?: number | null;
     descMaxPct?: number | null;
+    precoRelampago?: number | null;
   };
   if (!b.sku) return NextResponse.json({ error: "sku obrigatório" }, { status: 400 });
+  const rel = b.precoRelampago != null && Number(b.precoRelampago) > 0 ? Number(b.precoRelampago) : null;
   const min = b.precoMin != null && Number(b.precoMin) > 0 ? Number(b.precoMin) : null;
   const max = b.precoMax != null && Number(b.precoMax) > 0 ? Number(b.precoMax) : null;
   const desc =
@@ -268,15 +271,15 @@ export async function PUT(request: NextRequest) {
   if (min != null && max != null && min > max) {
     return NextResponse.json({ error: "O preço mínimo não pode ser maior que o máximo" }, { status: 400 });
   }
-  if (min == null && max == null && desc == null) {
+  if (min == null && max == null && desc == null && rel == null) {
     await sql`DELETE FROM robo_promo_limites WHERE sku_norm = ${norm(b.sku)}`;
   } else {
     await sql`
-      INSERT INTO robo_promo_limites (sku_norm, sku, preco_min, preco_max, desc_max_pct, atualizado_em)
-      VALUES (${norm(b.sku)}, ${b.sku}, ${min}, ${max}, ${desc}, now())
+      INSERT INTO robo_promo_limites (sku_norm, sku, preco_min, preco_max, desc_max_pct, preco_relampago, atualizado_em)
+      VALUES (${norm(b.sku)}, ${b.sku}, ${min}, ${max}, ${desc}, ${rel}, now())
       ON CONFLICT (sku_norm) DO UPDATE
       SET sku = EXCLUDED.sku, preco_min = EXCLUDED.preco_min, preco_max = EXCLUDED.preco_max,
-          desc_max_pct = EXCLUDED.desc_max_pct, atualizado_em = now()
+          desc_max_pct = EXCLUDED.desc_max_pct, preco_relampago = EXCLUDED.preco_relampago, atualizado_em = now()
     `;
   }
   return NextResponse.json({ ok: true });
