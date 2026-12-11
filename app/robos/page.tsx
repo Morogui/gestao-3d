@@ -146,8 +146,23 @@ function LimitesSkus() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug: "promocoes-ml", config: { desconto_max_pct: n } }),
     });
-    if (!r.ok) setErro("Não foi possível salvar o desconto máximo");
-    else setAviso(`Desconto máximo geral salvo: ${String(n).replace(".", ",")}%`);
+    if (!r.ok) {
+      setErro("Não foi possível salvar o desconto máximo");
+    } else {
+      // Propaga o novo % para todos os SKUs (a coluna "Desc. máx. %" de cada SKU prevalece sobre o geral).
+      for (let i = 0; i < skus.length; i += 8) {
+        await Promise.all(
+          skus.slice(i, i + 8).map((s) =>
+            fetch("/api/robos/limites", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sku: s.sku, precoMin: s.precoMin, precoMax: s.precoMax, descMaxPct: n, precoRelampago: s.precoRelampago }),
+            })
+          )
+        );
+      }
+      setAviso(`Desconto máximo ${String(n).replace(".", ",")}% aplicado a todos os ${skus.length} SKUs.`);
+    }
     await carregar();
     setSalvando(null);
   }
