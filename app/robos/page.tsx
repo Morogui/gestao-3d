@@ -423,7 +423,8 @@ function LimitesSkus() {
                       placeholder={String(descGlobal).replace(".", ",")}
                       onBlur={(e) => {
                         if (e.target.value === e.target.defaultValue) return;
-                        salvar(s, "descMaxPct", e.target.value);
+                        // Campo apagado = 0% (esse SKU não desce do Preço a anunciar), e não "volta ao geral".
+                        salvar(s, "descMaxPct", e.target.value.trim() === "" ? "0" : e.target.value);
                       }}
                       className="w-16 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
