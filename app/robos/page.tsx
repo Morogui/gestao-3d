@@ -418,19 +418,45 @@ function LimitesSkus() {
                   <td className="px-3 py-1 text-right">
                     <input
                       key={`${s.sku}-desc-${s.descMaxPct ?? ""}-${descGlobal}`}
-                      defaultValue={fmtPct(s.descMaxPct)}
+                      defaultValue={fmtPct(s.descMaxPct == null ? null : Math.round(s.descMaxPct * 100) / 100)}
                       inputMode="decimal"
                       placeholder={String(descGlobal).replace(".", ",")}
-                      onBlur={(e) => salvar(s, "descMaxPct", e.target.value)}
+                      onBlur={(e) => {
+                        if (e.target.value === e.target.defaultValue) return;
+                        salvar(s, "descMaxPct", e.target.value);
+                      }}
                       className="w-16 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
                   </td>
-                  <td className="valor-sensivel px-3 py-1.5 text-right text-yellow-500">
+                  <td className="px-3 py-1 text-right">
                     {(() => {
                       const base = s.precoMin != null && s.precoMin > 0 ? s.precoMin : s.precoPrecificacao;
-                      if (!(base > 0)) return "—";
+                      if (!(base > 0)) return <span className="text-gray-500">—</span>;
                       const d = s.descMaxPct != null ? s.descMaxPct : descGlobal;
-                      return brl(Math.round(base * (1 - d / 100) * 100) / 100);
+                      const precoDesc = Math.round(base * (1 - d / 100) * 100) / 100;
+                      return (
+                        <input
+                          key={`${s.sku}-pdesc-${base}-${d}`}
+                          defaultValue={fmt(precoDesc)}
+                          inputMode="decimal"
+                          title="Menor preço em que o robô entra usando o desconto máximo. Edite o preço e o Desc. máx. % é recalculado."
+                          onBlur={(e) => {
+                            if (e.target.value === e.target.defaultValue) return;
+                            const p = num(e.target.value);
+                            if (p == null || p > base) {
+                              e.target.value = e.target.defaultValue;
+                              return;
+                            }
+                            const pctNovo = Math.round((1 - p / base) * 100 * 10000) / 10000;
+                            if (pctNovo > 90) {
+                              e.target.value = e.target.defaultValue;
+                              return;
+                            }
+                            salvar(s, "descMaxPct", String(pctNovo).replace(".", ","));
+                          }}
+                          className="valor-sensivel w-24 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-yellow-500"
+                        />
+                      );
                     })()}
                   </td>
                   <td className="px-3 py-1 text-right">
