@@ -387,6 +387,9 @@ function LimitesSkus() {
               <th className="px-3 py-2 text-right">Margem pior cenário</th>
               <th className="px-3 py-2 text-right">Preço a anunciar</th>
               <th className="px-3 py-2 text-right">Desc. máx. %</th>
+              <th className="px-3 py-2 text-right" title="Menor preço em que o robô entra na promoção usando o desconto máximo (Preço a anunciar menos o Desc. máx. %)">
+                Preço c/ desc. máx.
+              </th>
               <th className="px-3 py-2 text-right">Preço relâmpago</th>
               <th className="px-3 py-2 text-right">Preço precificado</th>
             </tr>
@@ -421,6 +424,14 @@ function LimitesSkus() {
                       onBlur={(e) => salvar(s, "descMaxPct", e.target.value)}
                       className="w-16 rounded border border-gray-200 bg-transparent px-2 py-1 text-right text-gray-900"
                     />
+                  </td>
+                  <td className="valor-sensivel px-3 py-1.5 text-right text-yellow-500">
+                    {(() => {
+                      const base = s.precoMin != null && s.precoMin > 0 ? s.precoMin : s.precoPrecificacao;
+                      if (!(base > 0)) return "—";
+                      const d = s.descMaxPct != null ? s.descMaxPct : descGlobal;
+                      return brl(Math.round(base * (1 - d / 100) * 100) / 100);
+                    })()}
                   </td>
                   <td className="px-3 py-1 text-right">
                     <input
