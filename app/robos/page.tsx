@@ -458,6 +458,25 @@ export default function RobosPage() {
   const [rodando, setRodando] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [mostrarAcoes, setMostrarAcoes] = useState(false);
+  const [pendentes, setPendentes] = useState<
+    { id: string; nome: string; tipo: string; fim: string | null; candidatos: number; maisDe: boolean }[] | null
+  >(null);
+  const [pendentesErro, setPendentesErro] = useState<string | null>(null);
+
+  const carregarPendentes = useCallback(async () => {
+    try {
+      const r = await fetch("/api/robos/pendentes", { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) {
+        setPendentesErro((j && (j.erro ?? j.error)) ?? `Erro ${r.status} ao consultar o ML`);
+        return;
+      }
+      setPendentesErro(null);
+      setPendentes(j.promocoes ?? []);
+    } catch {
+      setPendentesErro("Não consegui consultar o ML agora");
+    }
+  }, []);
 
   const carregar = useCallback(async () => {
     const r = await fetch("/api/robos", { cache: "no-store" });
@@ -471,7 +490,8 @@ export default function RobosPage() {
 
   useEffect(() => {
     carregar();
-  }, [carregar]);
+    carregarPendentes();
+  }, [carregar, carregarPendentes]);
 
   async function patch(body: Record<string, unknown>) {
     await fetch("/api/robos", {
@@ -526,6 +546,7 @@ export default function RobosPage() {
     } finally {
       setRodando(false);
       carregar();
+      carregarPendentes();
     }
   }
 
@@ -673,6 +694,48 @@ export default function RobosPage() {
           </section>
         );
       })}
+
+      {pendentesErro && <p className="text-xs text-red-500">Promoções disponíveis: {pendentesErro}</p>}
+      {pendentes && pendentes.length > 0 && (
+        <div className="rounded-md border border-yellow-500/60 bg-yellow-500/10 p-3 text-xs text-yellow-500">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b>
+              {pendentes.length === 1 ? "1 promoção" : `${pendentes.length} promoções`} no Mercado Livre com anúncios para
+              entrar ({pendentes.reduce((s, p) => s + p.candidatos, 0)}
+              {pendentes.some((p) => p.maisDe) ? "+" : ""} candidatos)
+            </b>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={rodando || !robos.some((r) => r.ativo)}
+                onClick={rodarAgora}
+                className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
+              >
+                {rodando ? "Rodando..." : "Entrar agora"}
+              </button>
+              <button
+                type="button"
+                onClick={carregarPendentes}
+                className="rounded-md border border-yellow-500/60 px-3 py-1 font-medium"
+              >
+                Atualizar
+              </button>
+            </div>
+          </div>
+          <ul className="mt-2 list-disc space-y-0.5 pl-5">
+            {pendentes.map((p) => (
+              <li key={p.id}>
+                {p.nome} <span className="opacity-70">({p.tipo})</span> — {p.candidatos}
+                {p.maisDe ? "+" : ""} anúncios{p.fim ? ` · até ${quando(p.fim)}` : ""}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 opacity-70">
+            O robô entra pelos seus preços. O que ele não puder aceitar (SKU sem preço, margem abaixo do piso, tipo não
+            suportado) fica de fora e aparece como ignorado.
+          </p>
+        </div>
+      )}
 
       <section>
         <button
