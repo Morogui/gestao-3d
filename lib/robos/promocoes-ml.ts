@@ -54,6 +54,7 @@ const ALIAS_SKU_ML: Record<string, string> = {
   "KIT 2 GANCHOS GUARDA SOL BRANCO": "Kit 2 Gancho Guarda Sol Branco",
   "KIT 2 GANCHOS GUARDA SOL VERMELHO": "Kit 2 Gancho Guarda Sol Vermelho",
   "GANCHO GUARDA SOL BRANCO": "Kit 2 Gancho Guarda Sol Branco",
+  "KIT 3 SUPORTE CONTROLE TV CINZA": "KIT 3 SUPORTE CONTROLE TV SEM PARAFUSO PRETO",
 };
 const ALIAS_NORM = new Map<string, string>(Object.entries(ALIAS_SKU_ML).map(([k, v]) => [norm(k), v]));
 function resolverSku(s: string): string {
