@@ -628,7 +628,7 @@ export default function RobosPage() {
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
             {(() => {
-              const novas = (Array.isArray(r.config.promos_novas) ? r.config.promos_novas : []) as {
+              const novas = (Array.isArray(r.config.promos_novas) ? r.config.promos_novas : []) as unknown as {
                 id: string;
                 nome: string;
                 tipo: string;
