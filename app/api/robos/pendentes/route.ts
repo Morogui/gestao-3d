@@ -23,7 +23,10 @@ export async function GET() {
   if (!tk) return NextResponse.json({ erro: "ML desconectado" }, { status: 400 });
   const lp = await ml(`/seller-promotions/users/${tk.userId}?app_version=v2`, tk.accessToken);
   if (lp.status >= 400) return NextResponse.json({ erro: `ML HTTP ${lp.status}` }, { status: 502 });
-  const promos: any[] = (lp.json?.results ?? []).filter((p: any) => ["started", "pending"].includes(p.status));
+  // Cupons do vendedor (SELLER_COUPON_CAMPAIGN) são criados pelo próprio Guilherme, não são promoções para entrar.
+  const promos: any[] = (lp.json?.results ?? []).filter(
+    (p: any) => ["started", "pending"].includes(p.status) && p.type !== "SELLER_COUPON_CAMPAIGN"
+  );
   const lista = await Promise.all(
     promos.map(async (p) => {
       // O "total" do ML conta todos os itens da promoção (inclusive os que já entraram),
