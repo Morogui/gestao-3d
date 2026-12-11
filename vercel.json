@@ -14,7 +14,7 @@
     },
     {
       "path": "/api/pedidos/sincronizar/robo-promocoes-ml",
-      "schedule": "43 10 * * *"
+      "schedule": "*/10 10 * * *"
     }
   ]
 }
