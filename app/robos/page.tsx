@@ -457,6 +457,7 @@ export default function RobosPage() {
   const [carregando, setCarregando] = useState(true);
   const [rodando, setRodando] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [mostrarAcoes, setMostrarAcoes] = useState(false);
 
   const carregar = useCallback(async () => {
     const r = await fetch("/api/robos", { cache: "no-store" });
@@ -626,13 +627,70 @@ export default function RobosPage() {
               do Preço a anunciar · Oferta relâmpago: <b className="text-gray-800">{String(r.config.desconto_max_relampago_pct ?? 0).replace(".", ",")}%</b> · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Sem limite de ações: roda até terminar
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
+            {(() => {
+              const novas = (Array.isArray(r.config.promos_novas) ? r.config.promos_novas : []) as {
+                id: string;
+                nome: string;
+                tipo: string;
+                fim?: string | null;
+              }[];
+              if (!novas.length) return null;
+              return (
+                <div className="mt-3 rounded-md border border-yellow-500/60 bg-yellow-500/10 p-3 text-xs text-yellow-500">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <b>
+                      {novas.length === 1 ? "1 promoção nova disponível" : `${novas.length} promoções novas disponíveis`} para
+                      entrar
+                    </b>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={rodando || !r.ativo}
+                        onClick={rodarAgora}
+                        className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
+                      >
+                        {rodando ? "Rodando..." : "Entrar agora"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => patch({ slug: r.slug, config: { promos_novas: [] } })}
+                        className="rounded-md border border-yellow-500/60 px-3 py-1 font-medium"
+                      >
+                        Marcar como vista
+                      </button>
+                    </div>
+                  </div>
+                  <ul className="mt-2 list-disc space-y-0.5 pl-5">
+                    {novas.map((p) => (
+                      <li key={p.id}>
+                        {p.nome} <span className="opacity-70">({p.tipo}{p.fim ? ` · até ${quando(p.fim)}` : ""})</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
           </section>
         );
       })}
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold text-gray-900">Ações</h2>
-        {acoes.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => setMostrarAcoes((v) => !v)}
+          className="mb-2 flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm font-semibold text-gray-900"
+        >
+          <span>
+            {mostrarAcoes ? "▾" : "▸"} Ações{" "}
+            <span className="font-normal text-gray-500">
+              · {acoes.length} no total · {acoes.filter((a) => a.status === "executada").length} executadas ·{" "}
+              {acoes.filter((a) => a.status === "proposta").length} propostas ·{" "}
+              {acoes.filter((a) => a.status === "erro").length} erros
+            </span>
+          </span>
+          <span className="text-xs font-normal text-gray-500">{mostrarAcoes ? "minimizar" : "mostrar"}</span>
+        </button>
+        {!mostrarAcoes ? null : acoes.length === 0 ? (
           <p className="text-xs text-gray-500">Nenhuma ação ainda. Clique em “Rodar agora” para o primeiro diagnóstico.</p>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
