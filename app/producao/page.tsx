@@ -2,6 +2,7 @@
 
 import { createElement, Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
   PlacaRow,
   estoqueVendavel,
@@ -1693,8 +1694,9 @@ async function corrigirTempo() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {machines.map((machine) => (
+        <GradeImpressoras
+          machines={machines}
+          renderCard={(machine) => (
             <PrinterCard
               key={machine.id}
               machine={machine}
@@ -1721,8 +1723,8 @@ async function corrigirTempo() {
               onMarcarManutencao={marcarManutencao}
               onRegistrarRetornoManutencao={registrarRetornoManutencao}
             />
-          ))}
-        </div>
+          )}
+        />
       </section>
 
       <section>
@@ -3469,6 +3471,98 @@ function CarregarPlacaForm({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// Grade de impressoras com arrastar-e-soltar: pedido do Guilherme em
+// 2026-12-11 ("tem que deixar eu mover as impressoras, os quadros trocarem
+// de lugar"). A ordem fica salva no navegador (localStorage).
+function GradeImpressoras({
+  machines,
+  renderCard,
+}: {
+  machines: MachineRow[];
+  renderCard: (m: MachineRow) => ReactNode;
+}) {
+  const [ordem, setOrdem] = useState<number[]>([]);
+  const [arrastando, setArrastando] = useState<number | null>(null);
+  const [sobre, setSobre] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("producao_ordem_impressoras");
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) setOrdem(arr.filter((x: unknown): x is number => typeof x === "number"));
+      }
+    } catch {
+      // sem localStorage: segue a ordem padrão
+    }
+  }, []);
+
+  const ordenadas = useMemo(() => {
+    const pos = new Map<number, number>();
+    ordem.forEach((id, i) => pos.set(id, i));
+    return machines
+      .map((m, i) => ({ m, k: pos.get(m.id) ?? 1000 + i }))
+      .sort((x, y) => x.k - y.k)
+      .map((x) => x.m);
+  }, [machines, ordem]);
+
+  function soltar(alvoId: number) {
+    if (arrastando === null || arrastando === alvoId) return;
+    const ids = ordenadas.map((m) => m.id);
+    const de = ids.indexOf(arrastando);
+    const para = ids.indexOf(alvoId);
+    if (de < 0 || para < 0) return;
+    ids.splice(de, 1);
+    ids.splice(para, 0, arrastando);
+    setOrdem(ids);
+    try {
+      window.localStorage.setItem("producao_ordem_impressoras", JSON.stringify(ids));
+    } catch {
+      // ignora
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {ordenadas.map((machine) => (
+        <div
+          key={machine.id}
+          className={"relative rounded-lg transition " + (sobre === machine.id && arrastando !== machine.id ? "ring-2 ring-yellow-400" : "") + (arrastando === machine.id ? " opacity-40" : "")}
+          onDragOver={(e) => {
+            if (arrastando === null) return;
+            e.preventDefault();
+            if (sobre !== machine.id) setSobre(machine.id);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            soltar(machine.id);
+            setArrastando(null);
+            setSobre(null);
+          }}
+        >
+          <div
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", String(machine.id));
+              setArrastando(machine.id);
+            }}
+            onDragEnd={() => {
+              setArrastando(null);
+              setSobre(null);
+            }}
+            title="Arraste para trocar de lugar"
+            className="absolute left-1/2 top-1 z-10 -translate-x-1/2 cursor-grab select-none rounded px-2 text-xs leading-4 tracking-widest text-gray-400 hover:bg-gray-700/40 hover:text-gray-200 active:cursor-grabbing"
+          >
+            ⋮⋮⋮
+          </div>
+          {renderCard(machine)}
+        </div>
+      ))}
     </div>
   );
 }
