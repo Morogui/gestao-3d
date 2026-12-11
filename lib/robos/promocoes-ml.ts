@@ -45,6 +45,21 @@ function norm(s: string): string {
     .trim();
 }
 
+// Equivalência "SKU do anúncio no ML" -> "SKU na Precificação" (quando o nome difere).
+// Chaves e valores comparados normalizados (sem acento/caixa).
+const ALIAS_SKU_ML: Record<string, string> = {
+  "KIT SUPORTE SECADOR E CHAPINHA PRETO": "SUPORTE 4 EM 1 SECADOR CHAPINHA PRETO",
+  "KIT SUPORTE SECADOR E CHAPINHA BRANCO": "SUPORTE 4 EM 1 SECADOR CHAPINHA BRANCO",
+  "KIT 2 GANCHOS GUARDA SOL PRETO": "Kit 2 Gancho Guarda Sol Preto",
+  "KIT 2 GANCHOS GUARDA SOL BRANCO": "Kit 2 Gancho Guarda Sol Branco",
+  "KIT 2 GANCHOS GUARDA SOL VERMELHO": "Kit 2 Gancho Guarda Sol Vermelho",
+  "GANCHO GUARDA SOL BRANCO": "Kit 2 Gancho Guarda Sol Branco",
+};
+const ALIAS_NORM = new Map<string, string>(Object.entries(ALIAS_SKU_ML).map(([k, v]) => [norm(k), v]));
+function resolverSku(s: string): string {
+  return ALIAS_NORM.get(norm(s)) ?? s;
+}
+
 async function mlFetch(
   path: string,
   token: string,
@@ -396,7 +411,8 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           ignorar( "anúncio sem SKU");
           continue;
         }
-        const linhas = info.skus.map((s) => precos.get(norm(s)));
+        const skusEf = info.skus.map(resolverSku);
+        const linhas = skusEf.map((s) => precos.get(norm(s)));
         if (linhas.some((l) => !l)) {
           ignorar( "SKU sem Preço ML na Precificação");
           continue;
@@ -421,7 +437,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         let descUsado = 0;
         for (let i = 0; i < ls.length; i++) {
           const l = ls[i];
-          const lim = limites.get(norm(info.skus[i]));
+          const lim = limites.get(norm(skusEf[i]));
           const tetoI = Math.min(l.precoML, lim?.max ?? Infinity);
           // Em oferta relâmpago, vale o "Preço relâmpago" do SKU (se preenchido); senão o Preço a anunciar.
           const relI = promo.type === "LIGHTNING" && lim?.rel != null ? lim.rel : null;
