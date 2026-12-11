@@ -525,6 +525,78 @@ export default function FullPage() {
         </div>
       )}
 
+      {enviosPendentes.length > 0 &&
+        (() => {
+          const mapa = new Map<string, EnvioFull[]>();
+          for (const e of enviosPendentes) {
+            const k = e.grupoId ?? `i${e.id}`;
+            mapa.set(k, [...(mapa.get(k) ?? []), e]);
+          }
+          const grupos = Array.from(mapa.values());
+          const totalUn = grupos.reduce((s, g) => s + g[0].quantidade, 0);
+          const cobertos = grupos.filter((g) => g.every((m) => m.faltantePlaca <= 0)).length;
+          return (
+            <div className="rounded-lg border border-gray-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-2 text-xs text-gray-600">
+                <span>
+                  <b className="text-gray-900">Envio agendado</b> · {grupos.length} SKUs · {totalUn} un. ·{" "}
+                  <span className="text-green-700">{cobertos} cobertos</span> ·{" "}
+                  <span className={grupos.length - cobertos ? "text-red-700" : "text-gray-500"}>
+                    {grupos.length - cobertos} com falta de produção
+                  </span>
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 text-left font-semibold uppercase text-gray-500">
+                    <tr>
+                      <th className="px-3 py-2">SKU</th>
+                      <th className="px-3 py-2 text-right">Qtd</th>
+                      <th className="px-3 py-2">Enviar até</th>
+                      <th className="px-3 py-2 text-right">Falta produzir</th>
+                      <th className="px-3 py-2 text-right">Linha de produção</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {grupos.map((g) => {
+                      const pior = g.reduce((a, b) => (b.percentualComprometido > a.percentualComprometido ? b : a));
+                      const faltas = g.filter((m) => m.faltantePlaca > 0);
+                      return (
+                        <tr key={g[0].grupoId ?? g[0].id}>
+                          <td className="px-3 py-2">
+                            <p className="font-medium text-gray-900">{g[0].tituloMl || g[0].sku}</p>
+                            {g.length > 1 && (
+                              <p className="text-gray-400">Produção: {g.map((m) => m.placaNome).join(" + ")}</p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right text-gray-700">{g[0].quantidade}</td>
+                          <td className="px-3 py-2 text-gray-700">{formatDiaBR(String(g[0].dataLimite).slice(0, 10))}</td>
+                          <td className="px-3 py-2 text-right">
+                            {faltas.length === 0 ? (
+                              <span className="text-green-700">coberto</span>
+                            ) : (
+                              <div className="flex flex-col items-end gap-0.5">
+                                {faltas.map((m) => (
+                                  <span key={m.id} className="rounded bg-red-100 px-1.5 py-0.5 font-semibold text-red-700">
+                                    {g.length > 1 ? `${m.placaNome}: ` : ""}faltam {m.faltantePlaca}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <ViabilidadeBadge envio={pior} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
+
       <AgendamentoFullPanel
         aberto={mostrarAgendamento}
         modoInicial={modoAbrir}
