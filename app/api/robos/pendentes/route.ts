@@ -1,0 +1,52 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { NextResponse } from "next/server";
+import { getValidMLAccessToken } from "@/lib/ml-auth";
+
+// Somente leitura: lista as promoções do ML que ainda têm anúncios candidatos (que ainda não entraram).
+// A tela de Robôs usa isso para avisar "tem promoção para entrar".
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const API = "https://api.mercadolibre.com";
+
+async function ml(path: string, token: string) {
+  const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  let json: any = null;
+  try {
+    json = await r.json();
+  } catch {}
+  return { status: r.status, json };
+}
+
+export async function GET() {
+  const tk = await getValidMLAccessToken();
+  if (!tk) return NextResponse.json({ erro: "ML desconectado" }, { status: 400 });
+  const lp = await ml(`/seller-promotions/users/${tk.userId}?app_version=v2`, tk.accessToken);
+  if (lp.status >= 400) return NextResponse.json({ erro: `ML HTTP ${lp.status}` }, { status: 502 });
+  const promos: any[] = (lp.json?.results ?? []).filter((p: any) => ["started", "pending"].includes(p.status));
+  const lista = await Promise.all(
+    promos.map(async (p) => {
+      const r = await ml(
+        `/seller-promotions/promotions/${p.id}/items?promotion_type=${p.type}&app_version=v2&status=candidate&limit=50`,
+        tk.accessToken
+      );
+      const res: any[] = (r.json?.results ?? []).filter((x: any) => x.status === "candidate");
+      const total = Number(r.json?.paging?.total ?? 0) || 0;
+      const candidatos = Math.max(total, res.length);
+      return {
+        id: String(p.id),
+        nome: String(p.name ?? p.id),
+        tipo: String(p.type ?? ""),
+        status: String(p.status ?? ""),
+        fim: p.finish_date ?? null,
+        candidatos,
+        maisDe: !total && res.length >= 50,
+      };
+    })
+  );
+  const comCandidatos = lista.filter((x) => x.candidatos > 0).sort((a, b) => b.candidatos - a.candidatos);
+  return NextResponse.json({
+    promocoes: comCandidatos,
+    totalCandidatos: comCandidatos.reduce((s, x) => s + x.candidatos, 0),
+  });
+}
