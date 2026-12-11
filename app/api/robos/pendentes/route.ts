@@ -26,13 +26,23 @@ export async function GET() {
   const promos: any[] = (lp.json?.results ?? []).filter((p: any) => ["started", "pending"].includes(p.status));
   const lista = await Promise.all(
     promos.map(async (p) => {
-      const r = await ml(
-        `/seller-promotions/promotions/${p.id}/items?promotion_type=${p.type}&app_version=v2&status=candidate&limit=50`,
-        tk.accessToken
-      );
-      const res: any[] = (r.json?.results ?? []).filter((x: any) => x.status === "candidate");
-      const total = Number(r.json?.paging?.total ?? 0) || 0;
-      const candidatos = Math.max(total, res.length);
+      // O "total" do ML conta todos os itens da promoção (inclusive os que já entraram),
+      // então conto só os itens com status "candidate" percorrendo as páginas.
+      let candidatos = 0;
+      let after: string | null = null;
+      let maisDe = false;
+      for (let pg = 0; pg < 8; pg++) {
+        const r = await ml(
+          `/seller-promotions/promotions/${p.id}/items?promotion_type=${p.type}&app_version=v2&status=candidate&limit=50` +
+            (after ? `&search_after=${encodeURIComponent(after)}` : ""),
+          tk.accessToken
+        );
+        const lote: any[] = r.json?.results ?? [];
+        candidatos += lote.filter((x: any) => x.status === "candidate").length;
+        after = r.json?.paging?.searchAfter ?? r.json?.paging?.search_after ?? null;
+        if (!after || lote.length === 0) break;
+        if (pg === 7) maisDe = true;
+      }
       return {
         id: String(p.id),
         nome: String(p.name ?? p.id),
@@ -40,7 +50,7 @@ export async function GET() {
         status: String(p.status ?? ""),
         fim: p.finish_date ?? null,
         candidatos,
-        maisDe: !total && res.length >= 50,
+        maisDe,
       };
     })
   );
