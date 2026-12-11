@@ -730,6 +730,7 @@ export default function RobosPage() {
               </li>
             ))}
           </ul>
+          {msg && <p className="mt-2 rounded bg-black/30 p-2 font-medium">{msg}</p>}
           <p className="mt-2 opacity-70">
             O robô entra pelos seus preços. O que ele não puder aceitar (SKU sem preço, margem abaixo do piso, tipo não
             suportado) fica de fora e aparece como ignorado.
