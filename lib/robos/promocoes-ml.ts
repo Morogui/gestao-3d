@@ -192,6 +192,7 @@ export interface ResumoExecucao {
   erros: number;
   jaTratados: number;
   ignorados: Record<string, number>;
+  detalheIgnorados?: { motivo: string; item: string; promo: string; skus: string[] }[];
   parcial: boolean;
   amostraApi?: unknown;
 }
@@ -232,6 +233,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     erros: 0,
     jaTratados: 0,
     ignorados: {},
+    detalheIgnorados: [],
     parcial: false,
   };
 
@@ -371,29 +373,39 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           break;
         }
         const refHorario = promo.type === "LIGHTNING" ? (c.ref_id ?? null) : null;
+        const ignorar = (motivo: string) => {
+          contar(resumo.ignorados, motivo);
+          if ((resumo.detalheIgnorados?.length ?? 0) < 150)
+            resumo.detalheIgnorados!.push({
+              motivo,
+              item: String(c.id),
+              promo: String(promo.name ?? promo.id),
+              skus: skusPorItem.get(c.id)?.skus ?? [],
+            });
+        };
         if (jaFeitas.has(chaveFeita(c.id, String(promo.id), refHorario))) {
           resumo.jaTratados++;
           continue;
         }
         const info = skusPorItem.get(c.id);
         if (info?.erro) {
-          contar(resumo.ignorados, `anúncio ilegível na API do ML (HTTP ${info.erro})`);
+          ignorar( `anúncio ilegível na API do ML (HTTP ${info.erro})`);
           continue;
         }
         if (!info || !info.skus.length) {
-          contar(resumo.ignorados, "anúncio sem SKU");
+          ignorar( "anúncio sem SKU");
           continue;
         }
         const linhas = info.skus.map((s) => precos.get(norm(s)));
         if (linhas.some((l) => !l)) {
-          contar(resumo.ignorados, "SKU sem Preço ML na Precificação");
+          ignorar( "SKU sem Preço ML na Precificação");
           continue;
         }
         const ls = linhas as LinhaPreco[];
 
         const cheio = Number(c.original_price ?? c.price ?? 0);
         if (cheio > 0 && Math.max(...ls.map((l) => l.precoML)) >= cheio) {
-          contar(resumo.ignorados, "Preço ML ≥ preço cheio (conferir cadastro)");
+          ignorar( "Preço ML ≥ preço cheio (conferir cadastro)");
           continue;
         }
         const limCheio = cheio > 0 ? cheio - 0.01 : Infinity;
@@ -428,17 +440,17 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         alvoT = Math.min(alvoT, teto);
         piso = Math.min(piso, alvoT);
         if (!(alvoT > 0)) {
-          contar(resumo.ignorados, "Preço ML ≥ preço cheio (conferir cadastro)");
+          ignorar( "Preço ML ≥ preço cheio (conferir cadastro)");
           continue;
         }
 
         const tol = 0.005;
         if (mlMin > teto + tol) {
-          contar(resumo.ignorados, "ML exige preço acima do seu teto (precificado)");
+          ignorar( "ML exige preço acima do seu teto (precificado)");
           continue;
         }
         if (mlMax < mlMin - tol) {
-          contar(resumo.ignorados, "faixa do ML inconsistente");
+          ignorar( "faixa do ML inconsistente");
           continue;
         }
 
@@ -457,7 +469,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
         preco = Math.round(preco * 100) / 100;
 
         if (preco < piso - tol) {
-          contar(resumo.ignorados, "ML exige desconto acima do % liberado");
+          ignorar( "ML exige desconto acima do % liberado");
           continue;
         }
 
@@ -477,7 +489,7 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
           }
         }
         if (abaixoPiso) {
-          contar(resumo.ignorados, "margem abaixo do piso absoluto");
+          ignorar( "margem abaixo do piso absoluto");
           continue;
         }
 
