@@ -564,10 +564,10 @@ export default function FullPage() {
                       return (
                         <tr key={g[0].grupoId ?? g[0].id}>
                           <td className="px-3 py-2">
-                            <p className="font-medium text-gray-900">{g[0].tituloMl || g[0].sku}</p>
-                            {g.length > 1 && (
-                              <p className="text-gray-400">Produção: {g.map((m) => m.placaNome).join(" + ")}</p>
-                            )}
+                            <p className="font-medium text-gray-900">{g.length > 1 ? g[0].sku : g[0].placaNome}</p>
+                            <p className="text-gray-400">
+                              {g.length > 1 ? `Produção: ${g.map((m) => m.placaNome).join(" + ")}` : `SKU: ${g[0].sku}`}
+                            </p>
                           </td>
                           <td className="px-3 py-2 text-right text-gray-700">{g[0].quantidade}</td>
                           <td className="px-3 py-2 text-gray-700">{formatDiaBR(String(g[0].dataLimite).slice(0, 10))}</td>
