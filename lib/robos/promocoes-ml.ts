@@ -257,6 +257,33 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
     const promos: any[] = (lp.json?.results ?? []).filter((p: any) => ["started", "pending"].includes(p.status));
     resumo.promocoesLidas = promos.length;
 
+    // Aviso de promoção nova: compara as promoções de agora com as já vistas (config.promos_conhecidas).
+    // A primeira rodada só grava a base, sem avisar. As novas ficam em config.promos_novas até o usuário dispensar na tela.
+    try {
+      const cfgAtual = (robo.config ?? {}) as any;
+      const conhecidasCfg: string[] | null = Array.isArray(cfgAtual.promos_conhecidas) ? cfgAtual.promos_conhecidas.map(String) : null;
+      const novasAtuais: any[] = Array.isArray(cfgAtual.promos_novas) ? cfgAtual.promos_novas : [];
+      let novasLista = novasAtuais;
+      if (conhecidasCfg) {
+        const conhecidas = new Set(conhecidasCfg);
+        const achadas = promos
+          .filter((p) => !conhecidas.has(String(p.id)))
+          .map((p) => ({
+            id: String(p.id),
+            nome: String(p.name ?? p.id),
+            tipo: String(p.type ?? ""),
+            inicio: p.start_date ?? null,
+            fim: p.finish_date ?? null,
+            detectada_em: new Date().toISOString(),
+          }));
+        if (achadas.length) novasLista = [...novasAtuais, ...achadas];
+      }
+      const todas = Array.from(new Set([...(conhecidasCfg ?? []), ...promos.map((p) => String(p.id))])).slice(-500);
+      await sql`UPDATE robos SET config = COALESCE(config, '{}'::jsonb) || ${JSON.stringify({ promos_conhecidas: todas, promos_novas: novasLista })}::jsonb WHERE slug = ${SLUG}`;
+    } catch {
+      // o aviso é só informativo; nunca derruba a rodada
+    }
+
     const tratadas = (await sql`
       SELECT alvo, promocao_id, detalhes->>'ref_id' AS ref FROM robo_acoes
       WHERE robo_slug = ${SLUG}
