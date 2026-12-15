@@ -2555,11 +2555,12 @@ function PrinterCard({
 
   // Progresso da impressão (só visual): tempo decorrido vs tempo previsto
   // (tempo da placa × nº de placas), com horário previsto de término.
+  const tempoPlacaEf = ehA2LCard && placa?.tempoPlacaHorasA2l && Number(placa.tempoPlacaHorasA2l) > 0 ? Number(placa.tempoPlacaHorasA2l) : placa?.tempoPlacaHoras ? Number(placa.tempoPlacaHoras) : 0;
   const tempoTotalH =
     producao && parcialProd && tempoUsadaProd > 0
       ? tempoUsadaProd * Number(producao.quantidade_placas)
-      : producao && placa?.tempoPlacaHoras
-      ? placa.tempoPlacaHoras * Number(producao.quantidade_placas)
+      : producao && tempoPlacaEf > 0
+      ? tempoPlacaEf * Number(producao.quantidade_placas)
       : 0;
   const inicioMs = producao ? new Date(producao.iniciado_em).getTime() : 0;
   const decorridoH = producao ? (Date.now() - inicioMs) / 3600000 : 0;
@@ -2713,7 +2714,7 @@ function PrinterCard({
               </div>
               <div className="rounded bg-gray-50 px-1 py-1">
                 <p className="text-sm font-semibold text-gray-900">
-                  {placa?.tempoPlacaHoras ? formatHora(placa.tempoPlacaHoras) : "—"}
+                  {tempoPlacaEf > 0 ? formatHora(tempoPlacaEf) : "—"}
                 </p>
                 <p className="text-[10px] text-gray-500">por placa</p>
               </div>
@@ -3065,7 +3066,7 @@ function CarregarPlacaForm({
   useEffect(() => {
     if (isA2L) {
       const placa = placaId ? placaPorId.get(placaId) : undefined;
-      setPecasOverride(placa ? String(placa.pecasPorPlaca) : "");
+      setPecasOverride(placa ? String(placa.pecasPorPlacaA2l && Number(placa.pecasPorPlacaA2l) > 0 ? placa.pecasPorPlacaA2l : placa.pecasPorPlaca) : "");
     }
   }, [placaId, isA2L, placaPorId]);
 
