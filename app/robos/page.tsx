@@ -44,6 +44,22 @@ const pct = (v: string | number | null) => (v == null ? "-" : `${Number(v).toFix
 const quando = (s: string | null) =>
   s ? new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "nunca";
 
+// Data da promoção (início/fim) gravada pelo robô ou pelo agente 12; aceita ISO ou texto livre.
+const dataPromo = (v: unknown): string => {
+  if (!v) return "";
+  const s = String(v);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+};
+const periodoPromo = (det: Record<string, unknown> | null | undefined): string => {
+  const ini = dataPromo(det?.promo_inicio);
+  const fim = dataPromo(det?.promo_fim);
+  if (ini && fim) return `${ini} a ${fim}`;
+  return ini || (fim ? `até ${fim}` : "—");
+};
+const origemAcao = (det: Record<string, unknown> | null | undefined): string =>
+  det?.origem === "agente-12" ? "Agente 12" : "Robô";
+
 const COR_STATUS: Record<Acao["status"], string> = {
   proposta: "text-yellow-500",
   executada: "text-green-500",
@@ -531,6 +547,11 @@ export default function RobosPage() {
     }
   }, []);
 
+  const [agente, setAgente] = useState<{
+    aberto: { id: number; status: string; criado_em: string; origem: string } | null;
+    ultimos: { id: number; status: string; criado_em: string; concluido_em: string | null; origem: string; resumo: Record<string, unknown> | null }[];
+  } | null>(null);
+
   const carregar = useCallback(async () => {
     const r = await fetch("/api/robos", { cache: "no-store" });
     if (!r.ok) return;
@@ -539,6 +560,12 @@ export default function RobosPage() {
     setAcoes(j.acoes);
     setExecs(j.execucoes);
     setCarregando(false);
+    try {
+      const ra = await fetch("/api/robos/agente-12", { cache: "no-store" });
+      if (ra.ok) setAgente(await ra.json());
+    } catch {
+      /* o card do agente é só informativo */
+    }
   }, []);
 
   useEffect(() => {
@@ -791,6 +818,44 @@ export default function RobosPage() {
         </div>
       )}
 
+      {agente && (
+        <div className="rounded-md border border-gray-200 bg-white p-3 text-xs text-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="text-gray-900">Agente 12 · Precificador de Promoção</b>
+            <span
+              className={
+                agente.aberto
+                  ? agente.aberto.status === "em_andamento"
+                    ? "font-medium text-blue-500"
+                    : "font-medium text-yellow-500"
+                  : "font-medium text-green-500"
+              }
+            >
+              {agente.aberto
+                ? agente.aberto.status === "em_andamento"
+                  ? `Trabalhando no pedido #${agente.aberto.id}`
+                  : `Pedido #${agente.aberto.id} enviado, aguardando o agente começar`
+                : "Sem pedido em aberto"}
+            </span>
+          </div>
+          <p className="mt-1 text-gray-500">
+            Toda vez que o robô roda, o sistema abre um pedido para o agente 12 entrar, pelo painel do ML, nas promoções
+            que o robô não cobre. O que ele entrar aparece na tabela de ações abaixo (por: Agente 12).
+          </p>
+          {agente.ultimos.length > 0 && (
+            <ul className="mt-2 space-y-0.5">
+              {agente.ultimos.slice(0, 3).map((p) => (
+                <li key={p.id}>
+                  #{p.id} · {p.origem === "cron" ? "agendado" : "manual"} · {quando(p.criado_em)} · {p.status}
+                  {p.concluido_em ? ` (concluído ${quando(p.concluido_em)})` : ""}
+                  {p.resumo && typeof p.resumo.texto === "string" ? ` — ${p.resumo.texto}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       <section>
         <button
           type="button"
@@ -817,6 +882,7 @@ export default function RobosPage() {
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Anúncio / SKU</th>
                   <th className="px-3 py-2">Promoção</th>
+                  <th className="px-3 py-2">Data da promoção</th>
                   <th className="px-3 py-2 text-right">Cheio</th>
                   <th className="px-3 py-2 text-right">Preço</th>
                   <th className="px-3 py-2 text-right">Margem</th>
@@ -840,7 +906,9 @@ export default function RobosPage() {
                     <td className="px-3 py-2 text-gray-700">
                       {a.promocao_nome}
                       <div className="text-gray-500">{a.promocao_tipo}</div>
+                      <div className="text-gray-500">por: {origemAcao(a.detalhes)}</div>
                     </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-gray-700">{periodoPromo(a.detalhes)}</td>
                     <td className="valor-sensivel px-3 py-2 text-right text-gray-700">{brl(a.preco_atual)}</td>
                     <td className="valor-sensivel px-3 py-2 text-right font-medium text-gray-900">
                       {brl(a.preco_proposto)}
