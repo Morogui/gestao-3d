@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { pedidoFoiVendido, OrderSummary } from "@/lib/ml-orders";
-// Lê do registro local (pedidos_cache) em vez de bater na API ao vivo —
+// Le do registro local (pedidos_cache) em vez de bater na API ao vivo —
 // ver lib/pedidos-cache.ts. Antes de ler, chama sincronizarPedidos() pra
-// atualizar o registro na hora: essa rota já rodava sozinha toda vez que
-// a aba Estoque é aberta (ver useEffect em app/estoque/page.tsx), então
-// vira um reforço de atualização extra além do cron de 1 em 1 minuto —
-// útil pra quem abre a aba entre um tick e outro do cron.
+// atualizar o registro na hora (essa rota roda toda vez que a aba Estoque
+// e aberta, alem do cron de 1 em 1 minuto).
 import {
   getOrdersRangeML,
   getOrdersRangeShopee,
@@ -15,6 +13,11 @@ import {
 import { DbPlacaRow, toPlacaRow } from "@/lib/placas";
 import { resolverBaixaDoPedido, SkuPlacaMap } from "@/lib/demanda";
 import { todaySP, diasAtras } from "@/lib/date";
+// 2026-12-15: com upseller_config.modo = 'ativo', os pedidos do UpSeller
+// (todas as contas, SKU certo) viram a fonte das baixas; a API segue so
+// para o Full e como reforco. A chave (plataforma, pedido, placa) e a
+// mesma, entao nunca desconta duas vezes.
+import { mesclarSeAtivo } from "@/lib/upseller/pedidos";
 
 export const dynamic = "force-dynamic";
 
@@ -27,13 +30,9 @@ function normalize(s: string): string {
     .trim();
 }
 
-// Credita/debita peças em estoque_placas com o mesmo padrão de upsert já
-// usado em /api/producoes/[id] e POST /api/estoque — 2026-08-21: essa
-// rota tinha o MESMO bug do REGUA BOLO 3X10 (placa 89), só que nos dois
-// sentidos (baixa de venda e devolução por cancelamento): um UPDATE
-// direto em estoque_placas falha em silêncio, sem erro, quando a placa
-// ainda não tem linha na tabela. O INSERT ... ON CONFLICT DO NOTHING
-// garante que a linha exista antes do UPDATE rodar.
+// Credita/debita pecas em estoque_placas. O INSERT ... ON CONFLICT DO
+// NOTHING garante que a linha exista antes do UPDATE (um UPDATE direto
+// falha em silencio quando a placa ainda nao tem linha na tabela).
 async function creditarPecas(placaId: number, pecas: number) {
   if (!Number.isFinite(pecas) || pecas <= 0) return;
   await sql`
@@ -62,36 +61,40 @@ async function debitarPecas(placaId: number, pecas: number) {
   `;
 }
 
-// Só olha pedidos CRIADOS nos últimos N dias — de propósito curto. Essa
-// baixa automática está começando agora (pedido do Guilherme em
-// 2026-07-22): não é um backfill de histórico. Se olhássemos meses pra
-// trás, correríamos o risco de descontar de novo peças que ele já tirou
-// manualmente do estoque na aba Estoque antes dessa automação existir.
-// 10 dias é margem confortável pra pedidos que demoram alguns dias entre
-// "criado" e "despachado" sem alcançar vendas antigas já contabilizadas.
+// So olha pedidos CRIADOS nos ultimos N dias — de proposito curto, pra nao
+// descontar de novo pecas que o Guilherme ja tirou manualmente do estoque
+// antes dessa automacao existir.
 const DIAS_JANELA = 10;
 
 interface SincronizarResult {
   connected: boolean;
+  fonte?: "paralelo" | "ativo";
+  simulacao?: boolean;
   pedidosVerificados?: number;
+  pedidosDoUpseller?: number;
   combosNovos?: number;
   pecasBaixadas?: number;
-  // Pedidos que já tinham dado baixa e deixaram de ser "vendido" (ex:
-  // cancelado/estornado depois de pago) — a peça volta pro estoque
-  // sozinha, sem precisar de ajuste manual.
+  // Pedidos que ja tinham dado baixa e deixaram de ser "vendido" (ex:
+  // cancelado/estornado depois de pago) — a peca volta pro estoque sozinha.
   combosRevertidos?: number;
   pecasDevolvidas?: number;
   detalhes?: { plataforma: string; pedidoId: string; placaId: number; pecas: number }[];
+  // So na simulacao: quanto cada placa mudaria.
+  porPlaca?: { placaId: number; nome: string; baixar: number; devolver: number }[];
 }
 
-export async function POST() {
+// POST /api/estoque/sincronizar-vendas?simular=1 mostra o que seria baixado
+// ou devolvido SEM gravar nada.
+export async function POST(req: Request) {
+  const qs = new URL(req.url).searchParams;
+  const simular = qs.get("simular") === "1";
+  // So na simulacao: ?modo=ativo mostra como ficaria com o UpSeller como
+  // fonte, mesmo com o modo ainda em paralelo.
+  const forcarAtivo = simular && qs.get("modo") === "ativo";
   const hoje = todaySP();
   const inicio = diasAtras(hoje, DIAS_JANELA - 1);
 
-  // Atualiza o registro de pedidos ANTES de ler dele — pega a mesma
-  // janela usada aqui embaixo, pra garantir que a baixa de estoque sempre
-  // enxergue os pedidos mais recentes mesmo se o cron de 1 em 1 minuto
-  // ainda não rodou desde a última mudança de status.
+  // Atualiza o registro de pedidos ANTES de ler dele.
   await sincronizarPedidos(DIAS_JANELA);
 
   const [resultML, resultShopee] = await Promise.all([
@@ -108,11 +111,15 @@ export async function POST() {
     resultML.connected && !resultML.error ? resultML.orders : [];
   const ordersShopee: OrderSummary[] =
     resultShopee.connected && !resultShopee.error ? resultShopee.orders : [];
-  const todosOsPedidos: OrderSummary[] = [...ordersML, ...ordersShopee];
+  const mesclado = await mesclarSeAtivo(
+    [...ordersML, ...ordersShopee],
+    DIAS_JANELA + 1,
+    forcarAtivo
+  );
+  const todosOsPedidos: OrderSummary[] = mesclado.pedidos;
 
-  // Mesmo padrão de /api/producao/demanda e /api/estoque: SEM filtro de
-  // descontinuada — um produto descontinuado ainda pode vender o que
-  // sobrou em estoque, e essa venda também precisa dar baixa.
+  // SEM filtro de descontinuada — um produto descontinuado ainda pode
+  // vender o que sobrou em estoque, e essa venda tambem precisa dar baixa.
   const placaRows = (await sql`
     SELECT
       p.id, p.numero, p.nome, p.tipo, p.papel, p.grupo_composto,
@@ -138,32 +145,26 @@ export async function POST() {
     skuPlacaMap.set(chave, lista);
   }
 
-  // Mudou em 2026-07-24: antes só considerava pedidos ENVIADOS. Agora a
-  // baixa acontece assim que o pedido é "vendido" (pago) — ver
-  // pedidoFoiVendido() em lib/ml-orders.ts pro motivo. Isso significa que
-  // um pedido pode "desvender" numa sincronização futura (cancelado,
-  // estornado) — pra esses, devolvemos a peça pro estoque em vez de só
-  // ignorar, senão a peça ficaria descontada pra sempre por uma venda que
-  // não se concretizou.
+  // A baixa acontece quando o pedido e "vendido" (pago), nao no envio. Um
+  // pedido pode "desvender" depois (cancelado/estornado) — pra esses,
+  // devolvemos a peca pro estoque.
   let combosNovos = 0;
   let pecasBaixadas = 0;
   let combosRevertidos = 0;
   let pecasDevolvidas = 0;
-  const detalhes: SincronizarResult["detalhes"] = [];
+  const detalhes: NonNullable<SincronizarResult["detalhes"]> = [];
+  const sim = new Map<number, { baixar: number; devolver: number }>();
+  const somaSim = (placaId: number, campo: "baixar" | "devolver", n: number) => {
+    const atual = sim.get(placaId) ?? { baixar: 0, devolver: 0 };
+    atual[campo] += n;
+    sim.set(placaId, atual);
+  };
   const pedidosVendidos = todosOsPedidos.filter(pedidoFoiVendido);
 
   for (const pedido of todosOsPedidos) {
-    // Vendas do Full não descontam o estoque físico local — pedido do
-    // Guilherme em 2026-07-29: "as vendas do full não devem dar baixa do
-    // meu estoque físico... até porque os estoques são diferentes". A
-    // peça vendida no Full já tinha saído do estoque local no momento em
-    // que o ENVIO pro Full foi confirmado (ver PATCH
-    // /api/full/envios/[id], que desconta estoque_placas na confirmação)
-    // — descontar de novo aqui, na hora da venda em si, contaria a mesma
-    // peça 2x. O estoque do Full (mostrado à parte na aba Full e, agora,
-    // também na aba Estoque) é um estoque separado, mantido por conta
-    // própria (leitura da API da ML e/ou ajuste manual), não por essa
-    // sincronização.
+    // Vendas do Full nao descontam o estoque fisico local: a peca ja saiu
+    // do estoque local quando o ENVIO pro Full foi confirmado (PATCH
+    // /api/full/envios/[id]). Descontar aqui contaria a mesma peca 2x.
     if (pedido.shippingMode === "Full") continue;
 
     const vendido = pedidoFoiVendido(pedido);
@@ -173,11 +174,23 @@ export async function POST() {
       for (const { placaId, pecas } of baixas) {
         if (pecas <= 0) continue;
 
-        // INSERT ... ON CONFLICT DO NOTHING é o que garante idempotência:
-        // só se a linha for realmente inserida (pedido+placa ainda não
-        // processado antes) é que aplicamos o desconto no estoque —
-        // rodar essa sincronização várias vezes (ex: toda vez que a aba
-        // Estoque é aberta) nunca desconta a mesma venda duas vezes.
+        if (simular) {
+          const ja = (await sql`
+            SELECT 1 AS ok FROM baixas_estoque_vendas
+            WHERE plataforma = ${pedido.plataforma} AND pedido_id = ${String(pedido.id)}
+              AND placa_id = ${placaId}
+          `) as { ok: number }[];
+          if (ja.length === 0) {
+            combosNovos += 1;
+            pecasBaixadas += pecas;
+            somaSim(placaId, "baixar", pecas);
+          }
+          continue;
+        }
+
+        // INSERT ... ON CONFLICT DO NOTHING garante idempotencia: so se a
+        // linha for realmente inserida (pedido+placa ainda nao processado)
+        // e que aplicamos o desconto no estoque.
         const inseridos = (await sql`
           INSERT INTO baixas_estoque_vendas (plataforma, pedido_id, placa_id, pecas)
           VALUES (${pedido.plataforma}, ${String(pedido.id)}, ${placaId}, ${pecas})
@@ -198,17 +211,20 @@ export async function POST() {
         }
       }
     } else {
-      // Pedido não (mais) vendido — se alguma sincronização anterior já
-      // tinha dado baixa nele (era pago, agora foi cancelado/estornado),
-      // devolve a peça e apaga o registro, pra ele poder ser processado
-      // de novo caso volte a ficar vendido no futuro (raro, mas o ON
-      // CONFLICT DO NOTHING acima depende de a linha não existir mais).
+      // Pedido nao (mais) vendido — se uma sincronizacao anterior ja tinha
+      // dado baixa nele, devolve a peca e apaga o registro.
       const existentes = (await sql`
         SELECT id, placa_id, pecas FROM baixas_estoque_vendas
         WHERE plataforma = ${pedido.plataforma} AND pedido_id = ${String(pedido.id)}
       `) as { id: number; placa_id: number; pecas: number }[];
 
       for (const row of existentes) {
+        if (simular) {
+          combosRevertidos += 1;
+          pecasDevolvidas += Number(row.pecas);
+          somaSim(row.placa_id, "devolver", Number(row.pecas));
+          continue;
+        }
         await creditarPecas(row.placa_id, row.pecas);
         await sql`DELETE FROM baixas_estoque_vendas WHERE id = ${row.id}`;
         combosRevertidos += 1;
@@ -219,12 +235,25 @@ export async function POST() {
 
   const resultado: SincronizarResult = {
     connected: true,
+    fonte: mesclado.modo,
+    simulacao: simular,
     pedidosVerificados: pedidosVendidos.length,
+    pedidosDoUpseller: mesclado.doUpseller,
     combosNovos,
     pecasBaixadas,
     combosRevertidos,
     pecasDevolvidas,
     detalhes: detalhes.slice(0, 20),
   };
+  if (simular) {
+    resultado.porPlaca = Array.from(sim.entries())
+      .map(([placaId, v]) => ({
+        placaId,
+        nome: placas.find((p) => p.id === placaId)?.nome ?? String(placaId),
+        baixar: v.baixar,
+        devolver: v.devolver,
+      }))
+      .sort((a, b) => b.baixar - a.baixar);
+  }
   return NextResponse.json(resultado);
 }
