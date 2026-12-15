@@ -117,6 +117,17 @@ export async function POST(req: Request) {
     forcarAtivo
   );
   const todosOsPedidos: OrderSummary[] = mesclado.pedidos;
+  const apiKeys = new Set(
+    [...ordersML, ...ordersShopee].map((o) => `${o.plataforma}|${o.id}`)
+  );
+  const detalhesSim: {
+    pedidoId: string;
+    conta: string;
+    placaId: number;
+    pecas: number;
+    naApi: boolean;
+    baixaEmOutraPlaca: number[];
+  }[] = [];
 
   // SEM filtro de descontinuada — um produto descontinuado ainda pode
   // vender o que sobrou em estoque, e essa venda tambem precisa dar baixa.
@@ -184,6 +195,22 @@ export async function POST(req: Request) {
             combosNovos += 1;
             pecasBaixadas += pecas;
             somaSim(placaId, "baixar", pecas);
+            // Diagnostico: o pedido tambem existe na lista da API? Ja tem
+            // alguma baixa (em outra placa)? Ajuda a achar chave divergente.
+            const algumaBaixa = (await sql`
+              SELECT placa_id FROM baixas_estoque_vendas
+              WHERE plataforma = ${pedido.plataforma} AND pedido_id = ${String(pedido.id)}
+            `) as { placa_id: number }[];
+            if (detalhesSim.length < 400) {
+              detalhesSim.push({
+                pedidoId: String(pedido.id),
+                conta: pedido.conta ?? "",
+                placaId,
+                pecas,
+                naApi: apiKeys.has(`${pedido.plataforma}|${pedido.id}`),
+                baixaEmOutraPlaca: algumaBaixa.map((b) => b.placa_id),
+              });
+            }
           }
           continue;
         }
@@ -246,6 +273,7 @@ export async function POST(req: Request) {
     detalhes: detalhes.slice(0, 20),
   };
   if (simular) {
+    (resultado as unknown as { diagnostico: typeof detalhesSim }).diagnostico = detalhesSim;
     resultado.porPlaca = Array.from(sim.entries())
       .map(([placaId, v]) => ({
         placaId,
