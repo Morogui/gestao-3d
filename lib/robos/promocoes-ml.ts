@@ -525,6 +525,9 @@ export async function executarRoboPromocoesML(origem: "cron" | "manual"): Promis
 
         const descAplicado = alvoT > 0 ? (1 - preco / alvoT) * 100 : 0;
         const detalhes = {
+          origem: "robo",
+          promo_inicio: promo.type === "LIGHTNING" ? (c.start_date ?? promo.start_date ?? null) : (promo.start_date ?? null),
+          promo_fim: promo.type === "LIGHTNING" ? (c.finish_date ?? promo.finish_date ?? null) : (promo.finish_date ?? null),
           ref_id: refHorario,
           horario: promo.type === "LIGHTNING" ? { inicio: c.start_date ?? null, fim: c.finish_date ?? null } : null,
           offer_id: c.offer_id ?? null,

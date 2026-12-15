@@ -131,6 +131,22 @@ export async function ensureRobosTables() {
   await sql`ALTER TABLE robo_promo_limites ADD COLUMN IF NOT EXISTS desc_max_pct NUMERIC(5,2)`;
   // Preço que o robô deve usar só em OFERTA RELÂMPAGO (LIGHTNING) para este SKU (vazio = usa o Preço a anunciar).
   await sql`ALTER TABLE robo_promo_limites ADD COLUMN IF NOT EXISTS preco_relampago NUMERIC(12,2)`;
+  // Pedidos para o agente 12 (Precificador de Promoção): cada vez que o robô roda, o sistema abre um pedido
+  // 'pendente'. O agente vê, marca 'em_andamento' e, ao terminar, 'concluido' com um resumo.
+  await sql`
+    CREATE TABLE IF NOT EXISTS robo_pedidos_agente (
+      id SERIAL PRIMARY KEY,
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+      robo_slug TEXT NOT NULL,
+      agente TEXT NOT NULL DEFAULT 'agente-12',
+      origem TEXT NOT NULL,
+      mensagem TEXT,
+      status TEXT NOT NULL DEFAULT 'pendente',
+      iniciado_em TIMESTAMPTZ,
+      concluido_em TIMESTAMPTZ,
+      resumo JSONB
+    )
+  `;
   const cfg = JSON.stringify(CONFIG_PADRAO_PROMOCOES_ML);
   await sql`
     INSERT INTO robos (slug, nome, descricao, ativo, modo, config)
