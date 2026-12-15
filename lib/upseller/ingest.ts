@@ -88,7 +88,7 @@ export async function gravarLote(leituraId: number, pedidos: UpPedido[]) {
     if (!p.pedidoId || !p.plataforma) continue;
     const r = (await sql`
       INSERT INTO upseller_pedidos
-        (plataforma, pedido_id, conta, up_numero, estado, anulado, etiqueta, full, envio,
+        (plataforma, pedido_id, conta, up_numero, estado, anulado, etiqueta, eh_full, envio,
          criado_em, pago_em, enviado_em, itens, leitura_id, ultima_leitura)
       VALUES
         (${p.plataforma}, ${p.pedidoId}, ${p.conta}, ${p.upNumero}, ${p.estado}, ${p.anulado},
@@ -96,7 +96,7 @@ export async function gravarLote(leituraId: number, pedidos: UpPedido[]) {
          ${JSON.stringify(p.itens ?? [])}::jsonb, ${leituraId}, now())
       ON CONFLICT (plataforma, pedido_id) DO UPDATE SET
         conta = EXCLUDED.conta, up_numero = EXCLUDED.up_numero, estado = EXCLUDED.estado,
-        anulado = EXCLUDED.anulado, etiqueta = EXCLUDED.etiqueta, full = EXCLUDED.full,
+        anulado = EXCLUDED.anulado, etiqueta = EXCLUDED.etiqueta, eh_full = EXCLUDED.eh_full,
         envio = EXCLUDED.envio, criado_em = EXCLUDED.criado_em, pago_em = EXCLUDED.pago_em,
         enviado_em = EXCLUDED.enviado_em, itens = EXCLUDED.itens,
         leitura_id = EXCLUDED.leitura_id, ultima_leitura = now()
@@ -165,7 +165,7 @@ const JANELA_DIAS = 10;
 export async function calcularDivergencias(): Promise<Divergencias> {
   await ensureUpsellerTables();
   const rows = (await sql`
-    SELECT plataforma, pedido_id, conta, estado, anulado, full, etiqueta, pago_em, itens
+    SELECT plataforma, pedido_id, conta, estado, anulado, eh_full AS full, etiqueta, pago_em, itens
     FROM upseller_pedidos
     WHERE plataforma IN ('mercado', 'shopee')
       AND COALESCE(pago_em, criado_em, primeira_leitura) >= now() - (${JANELA_DIAS} || ' days')::interval

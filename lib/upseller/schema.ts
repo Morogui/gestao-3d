@@ -19,7 +19,7 @@ export async function ensureUpsellerTables() {
       estado text,
       anulado boolean NOT NULL DEFAULT false,
       etiqueta boolean NOT NULL DEFAULT false,
-      full boolean NOT NULL DEFAULT false,
+      eh_full boolean NOT NULL DEFAULT false,
       envio text,
       criado_em timestamptz,
       pago_em timestamptz,
