@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { OrderSummary } from "@/lib/ml-orders";
-// Lê do registro local (pedidos_cache) em vez de bater na API da ML/Shopee
-// ao vivo a cada carregamento da tela — pedido do Guilherme em 2026-07-24
-// pra Produção não ficar tão dependente de API. Quem mantém esse registro
-// atualizado é o cron de 1 em 1 minuto em /api/pedidos/sincronizar (ver
-// lib/pedidos-cache.ts). Mesma assinatura/retorno de antes, só troca a
-// fonte dos dados.
+// Le do registro local (pedidos_cache) em vez de bater na API da ML/Shopee
+// ao vivo a cada carregamento da tela. Quem mantem esse registro atualizado
+// e o cron de 1 em 1 minuto em /api/pedidos/sincronizar (ver
+// lib/pedidos-cache.ts).
 import {
   getOrdersRangeML,
   getOrdersRangeShopee,
@@ -15,10 +13,14 @@ import { DbPlacaRow, toPlacaRow } from "@/lib/placas";
 import { calcularDemandaSemanal, SkuPlacaMap } from "@/lib/demanda";
 import { carregarPrazos } from "@/lib/prazos-despacho";
 import { todaySP } from "@/lib/date";
+// 2026-12-15: com upseller_config.modo = 'ativo', os pedidos do UpSeller
+// (todas as contas, SKU certo) entram na demanda e vencem a versao da API
+// para o mesmo pedido. A API segue sendo a fonte do Full e do historico
+// mais antigo que o UpSeller ainda nao leu.
+import { mesclarSeAtivo } from "@/lib/upseller/pedidos";
 
-// Mesma normalização usada em lib/demanda.ts pra chave do mapa (minúsculo,
-// sem acento, sem pontuação) — precisa bater exatamente com a chave usada
-// na hora de consultar o mapa lá dentro.
+// Mesma normalizacao usada em lib/demanda.ts pra chave do mapa (minusculo,
+// sem acento, sem pontuacao).
 function normalize(s: string): string {
   return s
     .toLowerCase()
@@ -35,10 +37,10 @@ export const maxDuration = 60;
 
 const DIAS_BASE = 30;
 
-// Demanda (base: últimos 30 dias, incluindo hoje) por placa, com meta de
-// estoque de "1 semana no ritmo atual + 1 semana de reforço" — ver
-// lib/demanda.ts pra detalhes da mudança de fórmula (2026-07-21). Usada
-// pela aba Produção pra sugerir o que carregar nas máquinas.
+// Demanda (base: ultimos 30 dias, incluindo hoje) por placa, com meta de
+// estoque de "1 semana no ritmo atual + 1 semana de reforco" — ver
+// lib/demanda.ts. Usada pela aba Producao pra sugerir o que carregar nas
+// maquinas.
 export async function GET() {
   const hoje = todaySP();
   const inicioBaseDate = new Date(`${hoje}T12:00:00-03:00`);
@@ -48,14 +50,8 @@ export async function GET() {
   const seteDiasAtrasDate = new Date(`${hoje}T12:00:00-03:00`);
   seteDiasAtrasDate.setDate(seteDiasAtrasDate.getDate() - 6);
 
-  // Busca ML + Shopee em paralelo e mescla os pedidos antes de calcular a
-  // demanda — antes desse fix, a produção só enxergava vendas da ML, então
-  // qualquer SKU vendido também na Shopee tinha sua meta de estoque/"a
-  // produzir" subestimada (a Shopee ficava invisível pro cálculo). ML
-  // continua sendo obrigatória pra essa tela funcionar (é a conexão
-  // principal, testada há mais tempo); Shopee entra "de bônus" quando
-  // conectada — se não estiver, a demanda cai de volta pro que já
-  // funcionava (só ML), sem quebrar a tela.
+  // ML + Shopee em paralelo. ML continua obrigatoria pra essa tela
+  // funcionar; Shopee entra de bonus quando conectada.
   const [result, resultShopee] = await Promise.all([
     getOrdersRangeML(inicio, hoje),
     getOrdersRangeShopee(inicio, hoje),
@@ -71,17 +67,17 @@ export async function GET() {
   const shopeeOrders: OrderSummary[] =
     resultShopee.connected && !resultShopee.error ? resultShopee.orders : [];
   const shopeeConectada = resultShopee.connected && !resultShopee.error;
-  const todosOsPedidos: OrderSummary[] = [...result.orders, ...shopeeOrders];
+  const mesclado = await mesclarSeAtivo(
+    [...result.orders, ...shopeeOrders],
+    DIAS_BASE + 1
+  );
+  const todosOsPedidos: OrderSummary[] = mesclado.pedidos;
 
   // IMPORTANTE: inclui placas descontinuadas aqui (sem WHERE
-  // descontinuada = false) — senão as vendas de um produto descontinuado
-  // (ex: Taça Copa do Mundo, que só vende o estoque que sobrou) nunca
-  // batem com nada e ficam presas pra sempre no relatório de "não
-  // identificado", mesmo com o texto do anúncio corretamente cadastrado
-  // em sku_ou_kit. A tela de Produção (fila de prioridade, formulário de
-  // carregar máquina etc.) continua só mostrando as não-descontinuadas
-  // porque busca a lista separadamente em /api/placas (que mantém esse
-  // filtro) — aqui é só pra fins de casamento venda↔placa.
+  // descontinuada = false) — senao as vendas de um produto descontinuado
+  // nunca batem com nada e ficam presas no relatorio de "nao
+  // identificado". A tela de Producao busca a lista separadamente em
+  // /api/placas (que mantem esse filtro).
   const placaRows = (await sql`
     SELECT
       p.id, p.numero, p.nome, p.tipo, p.papel, p.grupo_composto,
@@ -95,9 +91,8 @@ export async function GET() {
 
   const placas = placaRows.map(toPlacaRow);
 
-  // Catálogo exato SKU → placa (importado da planilha de SKUs reais),
-  // usado como 1ª tentativa de casamento venda↔placa antes do fallback
-  // por texto (ver lib/demanda.ts).
+  // Catalogo exato SKU -> placa, 1a tentativa de casamento venda↔placa
+  // antes do fallback por texto (ver lib/demanda.ts).
   const skuPlacaRows = (await sql`
     SELECT sku, placa_id, pecas_por_unidade FROM sku_placa
   `) as { sku: string; placa_id: number; pecas_por_unidade: string }[];
@@ -113,19 +108,16 @@ export async function GET() {
     skuPlacaMap.set(chave, lista);
   }
 
-  // Itens que o Guilherme já marcou como "não precisa aparecer" no
-  // aviso de vendas não identificadas (produto descontinuado, anúncio
-  // que nunca vai ganhar uma placa própria etc.) — ver
-  // POST /api/producao/ignorar-item.
+  // Itens que o Guilherme ja marcou como "nao precisa aparecer" no aviso de
+  // vendas nao identificadas — ver POST /api/producao/ignorar-item.
   const ignoradosRows = (await sql`
     SELECT chave FROM itens_demanda_ignorados
   `) as { chave: string }[];
   const ignorados = new Set(ignoradosRows.map((r) => r.chave));
 
-  // Prazo de despacho dos pedidos pendentes (2026-11-30) — usado pela fila
-  // de prioridade pra puxar primeiro o produto cujo pedido vence antes.
-  // Best effort: se a ML/Shopee falhar, segue sem prazo (fila continua
-  // funcionando como antes).
+  // Prazo de despacho dos pedidos pendentes — usado pela fila de prioridade
+  // pra puxar primeiro o produto cujo pedido vence antes. Best effort: se a
+  // ML/Shopee falhar, segue sem prazo.
   let prazos = new Map<string, number>();
   try {
     prazos = await carregarPrazos(todosOsPedidos);
@@ -134,9 +126,7 @@ export async function GET() {
   }
 
   // Base de 30 dias — define o ritmo semanal e a meta de estoque (ver
-  // lib/demanda.ts). aProduzir e recomendadoEstoque vêm daqui. Usa
-  // todosOsPedidos (ML + Shopee mesclados) pra não subestimar a demanda
-  // real de quem vende nas duas plataformas.
+  // lib/demanda.ts). aProduzir e recomendadoEstoque vem daqui.
   const { porPlaca: demandaBase, naoIdentificado } = calcularDemandaSemanal(
     todosOsPedidos,
     placas,
@@ -146,9 +136,8 @@ export async function GET() {
     prazos
   );
 
-  // Só pra alimentar o "Vendido no Full (semana)" — reaproveita os
-  // pedidos já buscados (sem nova chamada à ML), filtrando pros últimos
-  // 7 dias. Não altera aProduzir/recomendadoEstoque.
+  // So pra alimentar o "Vendido no Full (semana)" — reaproveita os pedidos
+  // ja buscados, filtrando pros ultimos 7 dias.
   const orders7d = todosOsPedidos.filter(
     (o) => new Date(o.dateCreated) >= seteDiasAtrasDate
   );
@@ -166,16 +155,16 @@ export async function GET() {
     error: false,
     periodo: { inicio, fim: hoje },
     totalPedidos: todosOsPedidos.length,
-    // Se a Shopee não estiver conectada (ou a sessão expirou), a demanda
-    // segue calculada só com ML — isso avisa a tela que o número está
-    // parcial, sem travar a página inteira por causa da Shopee.
+    // De onde vem a demanda: "ativo" = UpSeller + API (Full/historico),
+    // "paralelo" = so API.
+    fonte: mesclado.modo,
+    pedidosDoUpseller: mesclado.doUpseller,
+    // Se a Shopee nao estiver conectada, a demanda segue calculada so com
+    // ML — isso avisa a tela que o numero esta parcial.
     shopeeConectada,
     demanda: demandaFinal,
-    // Vendas (30 dias) que não bateram com nenhuma placa do catálogo —
-    // produto ainda não cadastrado em Produção ou SKU sem
-    // correspondência. qtyFull aqui é sobre os 30 dias; naoIdentificadoSemana
-    // é a mesma conta só pros últimos 7 dias (compatível com o card de
-    // Full da semana).
+    // Vendas (30 dias) que nao bateram com nenhuma placa do catalogo;
+    // naoIdentificadoSemana e a mesma conta so pros ultimos 7 dias.
     naoIdentificado,
     naoIdentificadoSemana,
   });
