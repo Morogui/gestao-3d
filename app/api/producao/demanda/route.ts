@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
-import { OrderSummary } from "@/lib/ml-orders";
+import { OrderSummary, pedidoFoiVendido } from "@/lib/ml-orders";
 // Le do registro local (pedidos_cache) em vez de bater na API da ML/Shopee
 // ao vivo a cada carregamento da tela. Quem mantem esse registro atualizado
 // e o cron de 1 em 1 minuto em /api/pedidos/sincronizar (ver
@@ -10,7 +10,7 @@ import {
   getOrdersRangeShopee,
 } from "@/lib/pedidos-cache";
 import { DbPlacaRow, toPlacaRow } from "@/lib/placas";
-import { calcularDemandaSemanal, SkuPlacaMap } from "@/lib/demanda";
+import { calcularDemandaSemanal, resolverBaixaDoPedido, SkuPlacaMap } from "@/lib/demanda";
 import { carregarPrazos } from "@/lib/prazos-despacho";
 import { todaySP } from "@/lib/date";
 // 2026-12-15: com upseller_config.modo = 'ativo', os pedidos do UpSeller
@@ -144,10 +144,37 @@ export async function GET() {
   const { porPlaca: demandaSemana, naoIdentificado: naoIdentificadoSemana } =
     calcularDemandaSemanal(orders7d, placas, skuPlacaMap, 7, ignorados);
 
+  // Pedidos do UpSeller pagos e ainda NAO enviados RESERVAM pecas, mas o
+  // estoque fisico so cai no envio (ver sincronizar-vendas). Entao o que
+  // precisa existir e: meta de estoque + pecas reservadas. Produzir =
+  // meta + reservado - estoque fisico.
+  const reservadoPorPlaca = new Map<number, number>();
+  for (const pedido of todosOsPedidos) {
+    if (
+      pedido.shippingMode !== "Upseller" ||
+      !pedidoFoiVendido(pedido) ||
+      pedido.shippingStatus === "shipped"
+    ) {
+      continue;
+    }
+    for (const { placaId, pecas } of resolverBaixaDoPedido(pedido, placas, skuPlacaMap)) {
+      reservadoPorPlaca.set(placaId, (reservadoPorPlaca.get(placaId) ?? 0) + pecas);
+    }
+  }
+
   const demandaFinal = placas.map((placa) => {
     const base = demandaBase.get(placa.id)!;
     const semana = demandaSemana.get(placa.id);
-    return { ...base, qtyVendidaFull: semana?.qtyVendidaFull ?? 0 };
+    const reservado = reservadoPorPlaca.get(placa.id) ?? 0;
+    const aProduzir = placa.descontinuada
+      ? 0
+      : Math.max(0, base.recomendadoEstoque + reservado - placa.estoque);
+    return {
+      ...base,
+      aProduzir,
+      reservadoUpseller: reservado,
+      qtyVendidaFull: semana?.qtyVendidaFull ?? 0,
+    };
   });
 
   return NextResponse.json({
