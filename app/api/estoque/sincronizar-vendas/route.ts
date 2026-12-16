@@ -178,6 +178,28 @@ export async function POST(req: Request) {
   };
   const pedidosVendidos = todosOsPedidos.filter(pedidoFoiVendido);
 
+  // Devolve ao estoque (e apaga o registro) toda baixa ja feita para o
+  // pedido. Serve para pedido cancelado/estornado e, no modo UpSeller, para
+  // pedido pago que ainda nao foi enviado (ver abaixo).
+  const reverterBaixas = async (plataforma: string, pedidoId: string) => {
+    const existentes = (await sql`
+      SELECT id, placa_id, pecas FROM baixas_estoque_vendas
+      WHERE plataforma = ${plataforma} AND pedido_id = ${pedidoId}
+    `) as { id: number; placa_id: number; pecas: number }[];
+    for (const row of existentes) {
+      if (simular) {
+        combosRevertidos += 1;
+        pecasDevolvidas += Number(row.pecas);
+        somaSim(row.placa_id, "devolver", Number(row.pecas));
+        continue;
+      }
+      await creditarPecas(row.placa_id, row.pecas);
+      await sql`DELETE FROM baixas_estoque_vendas WHERE id = ${row.id}`;
+      combosRevertidos += 1;
+      pecasDevolvidas += row.pecas;
+    }
+  };
+
   for (const pedido of todosOsPedidos) {
     // Vendas do Full nao descontam o estoque fisico local: a peca ja saiu
     // do estoque local quando o ENVIO pro Full foi confirmado (PATCH
@@ -203,6 +225,15 @@ export async function POST(req: Request) {
         `) as { id: number }[];
         if (ins.length > 0) baselineGravados += 1;
       }
+      continue;
+    }
+
+    // Regra do UpSeller (Guilherme, 16/12): o pedido pago RESERVA a SKU e a
+    // quantidade, mas a peca so SAI do estoque quando o pedido e ENVIADO.
+    // Ate la nao baixa nada (e desfaz qualquer baixa antecipada). A reserva
+    // entra na conta de producao pela rota /api/producao/demanda.
+    if (vendido && pedido.shippingMode === "Upseller" && pedido.shippingStatus !== "shipped") {
+      await reverterBaixas(pedido.plataforma, String(pedido.id));
       continue;
     }
 
