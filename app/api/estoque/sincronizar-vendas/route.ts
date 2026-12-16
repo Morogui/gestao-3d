@@ -90,7 +90,13 @@ export async function POST(req: Request) {
   const simular = qs.get("simular") === "1";
   // So na simulacao: ?modo=ativo mostra como ficaria com o UpSeller como
   // fonte, mesmo com o modo ainda em paralelo.
-  const forcarAtivo = simular && qs.get("modo") === "ativo";
+  // ?baseline=enviados (com &modo=ativo): marca como "ja considerados" os
+  // pedidos do UpSeller que ja foram ENVIADOS — a peca ja saiu do estoque
+  // fisico, entao nao desconta de novo. So grava o registro de baixa, sem
+  // mexer em quantidade_pecas. Os pedidos ainda nao enviados seguem normal.
+  const baselineEnviados = qs.get("baseline") === "enviados";
+  const forcarAtivo = (simular || baselineEnviados) && qs.get("modo") === "ativo";
+  let baselineGravados = 0;
   const hoje = todaySP();
   const inicio = diasAtras(hoje, DIAS_JANELA - 1);
 
@@ -179,6 +185,26 @@ export async function POST(req: Request) {
     if (pedido.shippingMode === "Full") continue;
 
     const vendido = pedidoFoiVendido(pedido);
+
+    if (
+      baselineEnviados &&
+      vendido &&
+      pedido.shippingMode === "Upseller" &&
+      pedido.shippingStatus === "shipped"
+    ) {
+      const baixasBase = resolverBaixaDoPedido(pedido, placas, skuPlacaMap);
+      for (const { placaId, pecas } of baixasBase) {
+        if (pecas <= 0) continue;
+        const ins = (await sql`
+          INSERT INTO baixas_estoque_vendas (plataforma, pedido_id, placa_id, pecas)
+          VALUES (${pedido.plataforma}, ${String(pedido.id)}, ${placaId}, ${pecas})
+          ON CONFLICT (plataforma, pedido_id, placa_id) DO NOTHING
+          RETURNING id
+        `) as { id: number }[];
+        if (ins.length > 0) baselineGravados += 1;
+      }
+      continue;
+    }
 
     if (vendido) {
       const baixas = resolverBaixaDoPedido(pedido, placas, skuPlacaMap);
@@ -272,6 +298,9 @@ export async function POST(req: Request) {
     pecasDevolvidas,
     detalhes: detalhes.slice(0, 20),
   };
+  if (baselineEnviados) {
+    (resultado as unknown as { baselineGravados: number }).baselineGravados = baselineGravados;
+  }
   if (simular) {
     (resultado as unknown as { diagnostico: typeof detalhesSim }).diagnostico = detalhesSim;
     resultado.porPlaca = Array.from(sim.entries())
