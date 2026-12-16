@@ -96,8 +96,13 @@ export async function pedidosUpseller(diasJanela: number): Promise<OrderSummary[
 // Junta API + UpSeller. UpSeller vence, exceto pedido Full vindo da API.
 export function mesclarPedidos(api: OrderSummary[], up: OrderSummary[]): OrderSummary[] {
   const key = (o: OrderSummary) => `${o.plataforma}|${o.id}`;
+  // Fonte unica = UpSeller. Da API so ficam os pedidos Full (o UpSeller nao os
+  // traz). Pedido normal da API que o UpSeller nao tem e descartado — evita
+  // duplicar e mantem o UpSeller como verdade.
   const mapa = new Map<string, OrderSummary>();
-  for (const o of api) mapa.set(key(o), o);
+  for (const o of api) {
+    if (o.shippingMode === "Full") mapa.set(key(o), o);
+  }
   for (const o of up) {
     const k = key(o);
     const existente = mapa.get(k);
