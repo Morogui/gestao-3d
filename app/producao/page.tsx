@@ -250,6 +250,25 @@ function normBusca(s: string): string {
 
 export default function ProducaoPage() {
   const [status, setStatus] = useState<Status>("loading");
+  // Detalhe dos pedidos por tras do selo "faltam Npç p/ despachar" (clique).
+  const [despachoAberto, setDespachoAberto] = useState<Record<number, boolean>>({});
+  const [despachoDetalhe, setDespachoDetalhe] = useState<
+    Record<number, { carregando: boolean; erro?: boolean; pedidos: { pedidoId: string; plataforma: string; dataVenda: string; prazoEnvio: string | null; pecas: number; itens: string }[] }>
+  >({});
+  async function alternarDespacho(placaId: number) {
+    const abrir = !despachoAberto[placaId];
+    setDespachoAberto((m) => ({ ...m, [placaId]: abrir }));
+    if (!abrir) return;
+    setDespachoDetalhe((m) => ({ ...m, [placaId]: { carregando: true, pedidos: [] } }));
+    try {
+      const r = await fetch(`/api/producao/pendentes-despacho?placaId=${placaId}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error("falha");
+      setDespachoDetalhe((m) => ({ ...m, [placaId]: { carregando: false, pedidos: j.pedidos ?? [] } }));
+    } catch {
+      setDespachoDetalhe((m) => ({ ...m, [placaId]: { carregando: false, erro: true, pedidos: [] } }));
+    }
+  }
   const [placas, setPlacas] = useState<PlacaRow[]>([]);
   const [machines, setMachines] = useState<MachineRow[]>([]);
   const [producoes, setProducoes] = useState<ProducaoRow[]>([]);
@@ -1791,12 +1810,48 @@ async function corrigirTempo() {
                           </span>
                         )}
                         {item.faltaDespacho > 0 && (
-                          <span
-                            className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-normal text-red-700"
-                            title={`Faltam ${item.faltaDespacho} peça(s) pra cobrir pedidos já pagos e ainda não despachados — backlog real, prioridade acima de tudo.`}
+                          <button
+                            type="button"
+                            onClick={() => alternarDespacho(item.placa.id)}
+                            className="ml-2 cursor-pointer rounded bg-red-100 px-1.5 py-0.5 text-xs font-normal text-red-700 hover:opacity-80"
+                            title={`Faltam ${item.faltaDespacho} peça(s) pra cobrir pedidos já pagos e ainda não despachados — clique pra ver os pedidos.`}
                           >
-                            faltam {item.faltaDespacho}pç p/ despachar
-                          </span>
+                            faltam {item.faltaDespacho}pç p/ despachar {despachoAberto[item.placa.id] ? "▴" : "▾"}
+                          </button>
+                        )}
+                        {item.faltaDespacho > 0 && despachoAberto[item.placa.id] && (
+                          <div className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs font-normal text-red-900">
+                            {despachoDetalhe[item.placa.id]?.carregando ? (
+                              <span>Buscando pedidos…</span>
+                            ) : despachoDetalhe[item.placa.id]?.erro ? (
+                              <span>Não consegui carregar os pedidos. Tente de novo.</span>
+                            ) : (despachoDetalhe[item.placa.id]?.pedidos.length ?? 0) === 0 ? (
+                              <span>Nenhum pedido pendente encontrado.</span>
+                            ) : (
+                              <table className="w-full text-left">
+                                <thead>
+                                  <tr>
+                                    <th className="pr-3 font-semibold">Pedido</th>
+                                    <th className="pr-3 font-semibold">Plataforma</th>
+                                    <th className="pr-3 font-semibold">Venda</th>
+                                    <th className="pr-3 font-semibold">Despachar até</th>
+                                    <th className="font-semibold">Peças</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {despachoDetalhe[item.placa.id].pedidos.map((p) => (
+                                    <tr key={`${p.plataforma}-${p.pedidoId}`} title={p.itens}>
+                                      <td className="pr-3 font-mono">{p.pedidoId}</td>
+                                      <td className="pr-3">{p.plataforma === "ml" ? "Mercado Livre" : p.plataforma === "shopee" ? "Shopee" : p.plataforma}</td>
+                                      <td className="pr-3">{new Date(p.dataVenda).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td>
+                                      <td className="pr-3">{p.prazoEnvio ? new Date(p.prazoEnvio).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "sem prazo informado"}</td>
+                                      <td>{p.pecas}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
                         )}
                         {item.faltaDespacho > 0 && item.prazoFaltaMs !== null && (
                           <span
