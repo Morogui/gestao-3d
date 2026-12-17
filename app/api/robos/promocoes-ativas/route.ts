@@ -91,7 +91,11 @@ export async function POST(request: NextRequest) {
   if (itensIn.length + naoIn.length > 5000) {
     return NextResponse.json({ error: "máximo de 5000 itens por retrato" }, { status: 400 });
   }
-  const linhas = [...itensIn, ...naoIn.map((n) => ({ ...n, status: "nao_entrou" }))].map((i) => ({
+  const todos: Record<string, unknown>[] = [
+    ...itensIn,
+    ...naoIn.map((n): Record<string, unknown> => ({ ...n, status: "nao_entrou" })),
+  ];
+  const linhas = todos.map((i) => ({
     item_id: txt(i.item_id ?? i.mlb ?? i.itemId, 40),
     sku: txt(i.sku, 120),
     titulo: txt(i.titulo ?? i.title, 300),
