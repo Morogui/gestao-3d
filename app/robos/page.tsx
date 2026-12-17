@@ -527,26 +527,6 @@ export default function RobosPage() {
   const [rodando, setRodando] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [mostrarAcoes, setMostrarAcoes] = useState(false);
-  const [pendentes, setPendentes] = useState<
-    { id: string; nome: string; tipo: string; fim: string | null; candidatos: number; maisDe: boolean }[] | null
-  >(null);
-  const [pendentesErro, setPendentesErro] = useState<string | null>(null);
-
-  const carregarPendentes = useCallback(async () => {
-    try {
-      const r = await fetch("/api/robos/pendentes", { cache: "no-store" });
-      const j = await r.json().catch(() => null);
-      if (!r.ok || !j) {
-        setPendentesErro((j && (j.erro ?? j.error)) ?? `Erro ${r.status} ao consultar o ML`);
-        return;
-      }
-      setPendentesErro(null);
-      setPendentes(j.promocoes ?? []);
-    } catch {
-      setPendentesErro("Não consegui consultar o ML agora");
-    }
-  }, []);
-
   const [agente, setAgente] = useState<{
     aberto: { id: number; status: string; criado_em: string; origem: string } | null;
     ultimos: { id: number; status: string; criado_em: string; concluido_em: string | null; origem: string; resumo: Record<string, unknown> | null }[];
@@ -570,8 +550,7 @@ export default function RobosPage() {
 
   useEffect(() => {
     carregar();
-    carregarPendentes();
-  }, [carregar, carregarPendentes]);
+  }, [carregar]);
 
   async function patch(body: Record<string, unknown>) {
     await fetch("/api/robos", {
@@ -626,7 +605,6 @@ export default function RobosPage() {
     } finally {
       setRodando(false);
       carregar();
-      carregarPendentes();
     }
   }
 
@@ -728,95 +706,9 @@ export default function RobosPage() {
               do Preço a anunciar · Oferta relâmpago: <b className="text-gray-800">{String(r.config.desconto_max_relampago_pct ?? 0).replace(".", ",")}%</b> · Piso de margem: <b className="text-gray-800">{String(r.config.piso_margem_pct ?? 0)}%</b> · Sem limite de ações: roda até terminar
             </p>
             {msg && <p className="mt-2 text-xs text-yellow-500">{msg}</p>}
-            {(() => {
-              const novas = (Array.isArray(r.config.promos_novas) ? r.config.promos_novas : []) as unknown as {
-                id: string;
-                nome: string;
-                tipo: string;
-                fim?: string | null;
-              }[];
-              if (!novas.length) return null;
-              return (
-                <div className="mt-3 rounded-md border border-yellow-500/60 bg-yellow-500/10 p-3 text-xs text-yellow-500">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <b>
-                      {novas.length === 1 ? "1 promoção nova disponível" : `${novas.length} promoções novas disponíveis`} para
-                      entrar
-                    </b>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={rodando || !r.ativo}
-                        onClick={rodarAgora}
-                        className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
-                      >
-                        {rodando ? "Rodando..." : "Entrar agora"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => patch({ slug: r.slug, config: { promos_novas: [] } })}
-                        className="rounded-md border border-yellow-500/60 px-3 py-1 font-medium"
-                      >
-                        Marcar como vista
-                      </button>
-                    </div>
-                  </div>
-                  <ul className="mt-2 list-disc space-y-0.5 pl-5">
-                    {novas.map((p) => (
-                      <li key={p.id}>
-                        {p.nome} <span className="opacity-70">({p.tipo}{p.fim ? ` · até ${quando(p.fim)}` : ""})</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })()}
           </section>
         );
       })}
-
-      {pendentesErro && <p className="text-xs text-red-500">Promoções disponíveis: {pendentesErro}</p>}
-      {pendentes && pendentes.length > 0 && (
-        <div className="rounded-md border border-yellow-500/60 bg-yellow-500/10 p-3 text-xs text-yellow-500">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <b>
-              {pendentes.length === 1 ? "1 promoção" : `${pendentes.length} promoções`} no Mercado Livre com anúncios para
-              entrar ({pendentes.reduce((s, p) => s + p.candidatos, 0)}
-              {pendentes.some((p) => p.maisDe) ? "+" : ""} candidatos)
-            </b>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={rodando || !robos.some((r) => r.ativo)}
-                onClick={rodarAgora}
-                className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
-              >
-                {rodando ? "Rodando..." : "Entrar agora"}
-              </button>
-              <button
-                type="button"
-                onClick={carregarPendentes}
-                className="rounded-md border border-yellow-500/60 px-3 py-1 font-medium"
-              >
-                Atualizar
-              </button>
-            </div>
-          </div>
-          <ul className="mt-2 list-disc space-y-0.5 pl-5">
-            {pendentes.map((p) => (
-              <li key={p.id}>
-                {p.nome} <span className="opacity-70">({p.tipo})</span> — {p.candidatos}
-                {p.maisDe ? "+" : ""} anúncios{p.fim ? ` · até ${quando(p.fim)}` : ""}
-              </li>
-            ))}
-          </ul>
-          {msg && <p className="mt-2 rounded bg-black/30 p-2 font-medium">{msg}</p>}
-          <p className="mt-2 opacity-70">
-            O robô entra pelos seus preços. O que ele não puder aceitar (SKU sem preço, margem abaixo do piso, tipo não
-            suportado) fica de fora e aparece como ignorado.
-          </p>
-        </div>
-      )}
 
       {agente && (
         <div className="rounded-md border border-gray-200 bg-white p-3 text-xs text-gray-700">
