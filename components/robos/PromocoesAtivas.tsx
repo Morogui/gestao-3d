@@ -19,6 +19,16 @@ interface ItemPromo {
   origem: string | null;
 }
 
+interface NaoEntrou {
+  item_id: string | null;
+  sku: string | null;
+  titulo: string | null;
+  promocao_nome: string | null;
+  promocao_tipo: string | null;
+  motivo: string | null;
+  fim: string | null;
+}
+
 const brl = (v: string | number | null) =>
   v == null ? "-" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const pct = (v: string | number | null) => (v == null ? "-" : `${Number(v).toFixed(1).replace(".", ",")}%`);
@@ -38,7 +48,12 @@ const periodo = (i: ItemPromo): string => {
 
 // Todas as promoções ATIVAS no Mercado Livre, devolvidas pelo agente 12 ao fim de cada "Rodar agora".
 export default function PromocoesAtivas() {
-  const [dados, setDados] = useState<{ atualizadoEm: string | null; total: number; itens: ItemPromo[] } | null>(null);
+  const [dados, setDados] = useState<{
+    atualizadoEm: string | null;
+    total: number;
+    itens: ItemPromo[];
+    naoEntrou?: NaoEntrou[];
+  } | null>(null);
   const [agenteStatus, setAgenteStatus] = useState<string | null>(null);
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState("");
@@ -83,11 +98,51 @@ export default function PromocoesAtivas() {
     });
   }, [dados, busca, promoSel]);
 
+  // Retorno do agente 12: promoções/anúncios em que NÃO entrou, agrupados por promoção + motivo.
+  const naoEntrou = useMemo(() => {
+    const m = new Map<string, { nome: string; tipo: string | null; motivo: string; fim: string | null; itens: NaoEntrou[] }>();
+    (dados?.naoEntrou ?? []).forEach((n) => {
+      const motivo = n.motivo || "motivo não informado";
+      const k = `${n.promocao_nome ?? ""}|${motivo}`;
+      const g = m.get(k) ?? { nome: n.promocao_nome || "(sem nome)", tipo: n.promocao_tipo, motivo, fim: n.fim, itens: [] };
+      g.itens.push(n);
+      m.set(k, g);
+    });
+    return Array.from(m.values());
+  }, [dados]);
+
   const total = dados?.total ?? 0;
   const aguardando = agenteStatus === "em_andamento" || agenteStatus === "pendente";
 
   return (
     <section>
+      {naoEntrou.length > 0 && (
+        <div className="mb-3 rounded-md border border-yellow-500/60 bg-yellow-500/10 p-3 text-xs text-yellow-500">
+          <b>
+            O agente 12 não entrou em {dados?.naoEntrou?.length} anúncios ({naoEntrou.length}{" "}
+            {naoEntrou.length === 1 ? "caso" : "casos"}) · retorno de {quando(dados?.atualizadoEm ?? null)}
+          </b>
+          <ul className="mt-2 space-y-1.5">
+            {naoEntrou.map((g, idx) => (
+              <li key={idx}>
+                <span className="font-medium">{g.nome}</span>
+                {g.tipo ? <span className="opacity-70"> ({g.tipo})</span> : null}
+                {g.fim ? <span className="opacity-70"> · até {quando(g.fim)}</span> : null}
+                {" — "}
+                {g.itens.length} {g.itens.length === 1 ? "anúncio" : "anúncios"}: {g.motivo}
+                <div className="opacity-70">
+                  {g.itens
+                    .slice(0, 8)
+                    .map((i) => i.sku || i.item_id || i.titulo)
+                    .filter(Boolean)
+                    .join(", ")}
+                  {g.itens.length > 8 ? ` e mais ${g.itens.length - 8}` : ""}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <button
         type="button"
         onClick={() => setAberto((v) => !v)}
