@@ -26,6 +26,15 @@ function normalize(s: string): string {
 // compoem o "faltam Npc p/ despachar" de uma placa (aba Producao).
 // GET /api/producao/pendentes-despacho?placaId=160
 export async function GET(req: NextRequest) {
+  try {
+    return await handler(req);
+  } catch (e) {
+    console.error("[pendentes-despacho]", e);
+    return NextResponse.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });
+  }
+}
+
+async function handler(req: NextRequest) {
   const placaId = Number(req.nextUrl.searchParams.get("placaId"));
   if (!placaId) {
     return NextResponse.json({ error: "placaId obrigatorio" }, { status: 400 });
@@ -76,7 +85,10 @@ export async function GET(req: NextRequest) {
 
   let prazos = new Map<string, number>();
   try {
-    prazos = await carregarPrazos(pedidos);
+    prazos = await Promise.race([
+      carregarPrazos(pedidos),
+      new Promise<Map<string, number>>((res) => setTimeout(() => res(new Map()), 15000)),
+    ]);
   } catch {
     // segue sem prazo
   }
