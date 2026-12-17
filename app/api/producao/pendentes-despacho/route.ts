@@ -114,7 +114,7 @@ async function handler(req: NextRequest) {
     lista.push({
       pedidoId: String(p.id),
       plataforma: String(p.plataforma),
-      dataVenda: p.dateCreated,
+      dataVenda: new Date(p.dateCreated as unknown as string).toISOString(),
       prazoEnvio: prazoMs ? new Date(prazoMs).toISOString() : null,
       pecas: parte.pecas,
       itens: p.items.map((i) => `${i.quantity}x ${i.title}`).join(" | "),
