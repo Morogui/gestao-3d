@@ -95,6 +95,9 @@ export default function CustoCalculator() {
   // acento/maiúscula (mesmo padrão de normalização usado em
   // lib/demanda.ts) pra achar mesmo digitando diferente do cadastro.
   const [busca, setBusca] = useState("");
+  // Impressora cujos dados (peso, tempo, peças) estão sendo editados no
+  // formulário. A1 e A2L ficam em abas separadas pra não misturar.
+  const [impressoraForm, setImpressoraForm] = useState<"A1" | "A2L">("A1");
   const [naoIdentificados, setNaoIdentificados] = useState<
     { titulo: string; sku: string }[]
   >([]);
@@ -365,40 +368,50 @@ export default function CustoCalculator() {
                 value={form.nomePlaca ?? ""}
                 onChange={(v) => updateForm("nomePlaca", v || null)}
               />
-              <NumberField
-                label="Peso da placa (g)"
-                value={form.pesoPlacaG}
-                onChange={(v) => updateForm("pesoPlacaG", v)}
-                step={0.1}
-              />
-              <TimeField
-                label="Tempo da placa (h)"
-                totalHoras={form.tempoPlacaH}
-                onChange={(v) => updateForm("tempoPlacaH", v)}
-              />
-              <NumberField
-                label="Peso da placa (A2L, se diferente)"
-                value={form.pesoPlacaA2lG ?? 0}
-                onChange={(v) => updateForm("pesoPlacaA2lG", v || null)}
-                step={0.1}
-              />
-              <TimeField
-                label="Tempo da placa (A2L)"
-                totalHoras={form.tempoPlacaA2lH ?? 0}
-                onChange={(v) => updateForm("tempoPlacaA2lH", v || null)}
-              />
-              <NumberField
-                label="Peças na placa"
-                value={form.pecasNaPlaca}
-                onChange={(v) => updateForm("pecasNaPlaca", v)}
-                step={1}
-              />
-              <NumberField
-                label="Peças na placa (A2L, se diferente)"
-                value={form.pecasNaPlacaA2l ?? 0}
-                onChange={(v) => updateForm("pecasNaPlacaA2l", v || null)}
-                step={1}
-              />
+              <div className="sm:col-span-2">
+                <ImpressoraToggle value={impressoraForm} onChange={setImpressoraForm} />
+              </div>
+              {impressoraForm === "A1" ? (
+                <>
+                  <NumberField
+                    label="Peso da placa (g) — A1"
+                    value={form.pesoPlacaG}
+                    onChange={(v) => updateForm("pesoPlacaG", v)}
+                    step={0.1}
+                  />
+                  <TimeField
+                    label="Tempo da placa — A1"
+                    totalHoras={form.tempoPlacaH}
+                    onChange={(v) => updateForm("tempoPlacaH", v)}
+                  />
+                  <NumberField
+                    label="Peças na placa — A1"
+                    value={form.pecasNaPlaca}
+                    onChange={(v) => updateForm("pecasNaPlaca", v)}
+                    step={1}
+                  />
+                </>
+              ) : (
+                <>
+                  <NumberField
+                    label="Peso da placa (g) — A2L (0 = igual à A1)"
+                    value={form.pesoPlacaA2lG ?? 0}
+                    onChange={(v) => updateForm("pesoPlacaA2lG", v || null)}
+                    step={0.1}
+                  />
+                  <TimeField
+                    label="Tempo da placa — A2L (0 = igual à A1)"
+                    totalHoras={form.tempoPlacaA2lH ?? 0}
+                    onChange={(v) => updateForm("tempoPlacaA2lH", v || null)}
+                  />
+                  <NumberField
+                    label="Peças na placa — A2L (0 = igual à A1)"
+                    value={form.pecasNaPlacaA2l ?? 0}
+                    onChange={(v) => updateForm("pecasNaPlacaA2l", v || null)}
+                    step={1}
+                  />
+                </>
+              )}
               <NumberField
                 label="Peças desta placa por unidade do produto"
                 value={form.pecasPorUnidade ?? 1}
@@ -468,13 +481,13 @@ export default function CustoCalculator() {
                 value={formatBRL(preview.custoPlacaComFalha)}
               />
               <Row
-                label="Custo unitário (por peça)"
+                label="Custo unitário A1 (por peça)"
                 value={formatBRL(preview.custoUnitario)}
                 bold
               />
               {Boolean(form.pecasNaPlacaA2l) && form.pecasNaPlacaA2l! > 0 && (
                 <Row
-                  label="Custo unitário (A2L)"
+                  label="Custo unitário A2L (por peça)"
                   value={formatBRL(
                     calcularCusto(
                       {
@@ -714,6 +727,7 @@ function ComponenteEditor({
   onChange: (patch: Partial<PlacaComponenteInput>) => void;
   onRemover: () => void;
 }) {
+  const [impressora, setImpressora] = useState<"A1" | "A2L">("A1");
   return (
     <div className="rounded-md bg-gray-50 p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -735,46 +749,90 @@ function ComponenteEditor({
         </button>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <NumberField
-          label="Peso da placa (g)"
-          value={componente.pesoPlacaG}
-          onChange={(v) => onChange({ pesoPlacaG: v })}
-          step={0.1}
-        />
-        <TimeField
-          label="Tempo da placa (h)"
-          totalHoras={componente.tempoPlacaH}
-          onChange={(v) => onChange({ tempoPlacaH: v })}
-        />
-        <NumberField
-          label="Peças na placa"
-          value={componente.pecasNaPlaca}
-          onChange={(v) => onChange({ pecasNaPlaca: v })}
-          step={1}
-        />
-        <NumberField
-          label="Peso da placa (A2L, se diferente)"
-          value={componente.pesoPlacaA2lG ?? 0}
-          onChange={(v) => onChange({ pesoPlacaA2lG: v || null })}
-          step={0.1}
-        />
-        <TimeField
-          label="Tempo da placa (A2L)"
-          totalHoras={componente.tempoPlacaA2lH ?? 0}
-          onChange={(v) => onChange({ tempoPlacaA2lH: v || null })}
-        />
-        <NumberField
-          label="Peças na placa (A2L, se diferente)"
-          value={componente.pecasNaPlacaA2l ?? 0}
-          onChange={(v) => onChange({ pecasNaPlacaA2l: v || null })}
-          step={1}
-        />
+        <div className="col-span-2 sm:col-span-3">
+          <ImpressoraToggle value={impressora} onChange={setImpressora} />
+        </div>
+        {impressora === "A1" ? (
+          <>
+            <NumberField
+              label="Peso da placa (g) — A1"
+              value={componente.pesoPlacaG}
+              onChange={(v) => onChange({ pesoPlacaG: v })}
+              step={0.1}
+            />
+            <TimeField
+              label="Tempo da placa — A1"
+              totalHoras={componente.tempoPlacaH}
+              onChange={(v) => onChange({ tempoPlacaH: v })}
+            />
+            <NumberField
+              label="Peças na placa — A1"
+              value={componente.pecasNaPlaca}
+              onChange={(v) => onChange({ pecasNaPlaca: v })}
+              step={1}
+            />
+          </>
+        ) : (
+          <>
+            <NumberField
+              label="Peso da placa (g) — A2L (0 = igual à A1)"
+              value={componente.pesoPlacaA2lG ?? 0}
+              onChange={(v) => onChange({ pesoPlacaA2lG: v || null })}
+              step={0.1}
+            />
+            <TimeField
+              label="Tempo da placa — A2L (0 = igual à A1)"
+              totalHoras={componente.tempoPlacaA2lH ?? 0}
+              onChange={(v) => onChange({ tempoPlacaA2lH: v || null })}
+            />
+            <NumberField
+              label="Peças na placa — A2L (0 = igual à A1)"
+              value={componente.pecasNaPlacaA2l ?? 0}
+              onChange={(v) => onChange({ pecasNaPlacaA2l: v || null })}
+              step={1}
+            />
+          </>
+        )}
         <NumberField
           label="Peças por unidade do produto"
           value={componente.pecasPorUnidade ?? 1}
           onChange={(v) => onChange({ pecasPorUnidade: v || 1 })}
           step={1}
         />
+      </div>
+    </div>
+  );
+}
+
+// Seletor A1 / A2L: mostra e edita os dados de uma impressora por vez.
+function ImpressoraToggle({
+  value,
+  onChange,
+}: {
+  value: "A1" | "A2L";
+  onChange: (v: "A1" | "A2L") => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-xs font-medium text-gray-600">
+        Impressora que você está editando
+      </span>
+      <div className="inline-flex w-fit overflow-hidden rounded-md border border-gray-300">
+        {(["A1", "A2L"] as const).map((op) => (
+          <button
+            key={op}
+            type="button"
+            onClick={() => onChange(op)}
+            className={
+              "px-4 py-1.5 text-sm font-medium " +
+              (value === op
+                ? "bg-blue-600 text-white"
+                : "bg-transparent text-gray-500 hover:bg-gray-100")
+            }
+          >
+            {op}
+          </button>
+        ))}
       </div>
     </div>
   );
