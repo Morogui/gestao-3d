@@ -55,6 +55,15 @@ export default function ProdutosTable({
   onNovaCor,
   divergencias,
 }: ProdutosTableProps) {
+  // Mix de impressão dos últimos 30 dias (peças A1 x A2L por placa).
+  const [mix, setMix] = useState<Record<string, { a1: number; a2l: number }>>({});
+  useEffect(() => {
+    fetch("/api/produtos/custo-medio")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setMix(d.mix || {}))
+      .catch(() => {});
+  }, []);
+
   if (produtos.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-500">
@@ -77,6 +86,7 @@ export default function ProdutosTable({
             <th className="px-4 py-3 text-right">Peças/placa</th>
             <th className="px-4 py-3 text-right">Custo unitário</th>
             <th className="px-4 py-3 text-right">Custo unitário (A2L)</th>
+            <th className="px-4 py-3 text-right" title="Média ponderada pelo que foi impresso na A1 e na A2L nos últimos 30 dias">Custo médio (30d)</th>
             <th className="px-4 py-3"></th>
           </tr>
         </thead>
@@ -94,6 +104,18 @@ export default function ProdutosTable({
                     params
                   ).custoUnitario
                 : null;
+            const m = produto.placaId ? mix[String(produto.placaId)] : undefined;
+            const pA1 = m?.a1 ?? 0;
+            const pA2l = m?.a2l ?? 0;
+            const totalMix = pA1 + pA2l;
+            let custoMedio = custo.custoUnitario;
+            let mixTexto = "sem produção nos últimos 30 dias: usa o custo da A1";
+            if (totalMix > 0) {
+              const cA1 = custo.custoUnitario;
+              const cA2 = custoA2l ?? custo.custoUnitario;
+              custoMedio = (cA1 * pA1 + cA2 * pA2l) / totalMix;
+              mixTexto = `30 dias: ${pA1} peças na A1 (${Math.round((pA1 / totalMix) * 100)}%) e ${pA2l} na A2L (${Math.round((pA2l / totalMix) * 100)}%)`;
+            }
             const numComponentes = produto.placasAdicionais?.length ?? 0;
             return (
               <tr key={produto.id} className="hover:bg-gray-50">
@@ -141,6 +163,12 @@ export default function ProdutosTable({
                 </td>
                 <td className="px-4 py-3 text-right text-gray-700">
                   {custoA2l !== null ? formatBRL(custoA2l) : "—"}
+                </td>
+                <td
+                  className="px-4 py-3 text-right font-semibold text-gray-900"
+                  title={mixTexto}
+                >
+                  {formatBRL(custoMedio)}
                 </td>
                 <td className="px-4 py-3 text-right whitespace-nowrap">
                   <button
