@@ -54,9 +54,40 @@ async function garantirColunaQuantidadeFalha() {
   `;
 }
 
-export async function GET() {
+// 2026-12-17 (pedido do Guilherme): desperdício, impresso e taxa de falha
+// são MENSAIS. `?mes=AAAA-MM` escolhe o mês; sem o parâmetro vale o mês
+// atual (horário de Brasília, UTC-3). Cada registro entra no mês de
+// `producoes.concluido_em` (placa concluída ou com falha),
+// `falhas_peca.criado_em` e `perdas_filamento_manual.criado_em`.
+// O "impresso manual" (consumo_filamento_manual) é um total histórico
+// de antes do cadastro de peso/placa e NÃO entra no mês; segue no retorno
+// só como referência (`gramasImpressasManual`).
+function intervaloDoMes(mesParam: string | null) {
+  const agora = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  let ano = agora.getUTCFullYear();
+  let mes = agora.getUTCMonth() + 1;
+  const m = /^(\d{4})-(\d{2})$/.exec(mesParam ?? "");
+  if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12) {
+    ano = Number(m[1]);
+    mes = Number(m[2]);
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const proxAno = mes === 12 ? ano + 1 : ano;
+  const proxMes = mes === 12 ? 1 : mes + 1;
+  return {
+    mes: `${ano}-${pad(mes)}`,
+    inicio: `${ano}-${pad(mes)}-01T00:00:00-03:00`,
+    fim: `${proxAno}-${pad(proxMes)}-01T00:00:00-03:00`,
+  };
+}
+
+export async function GET(request: NextRequest) {
   await garantirTabelaPerdaManual();
   await garantirColunaQuantidadeFalha();
+
+  const { mes, inicio, fim } = intervaloDoMes(
+    request.nextUrl.searchParams.get("mes")
+  );
 
   const [
     impressoRows,
@@ -72,15 +103,25 @@ export async function GET() {
         FROM producoes pr
         JOIN placas pl ON pl.id = pr.placa_id
         WHERE pr.status = 'concluida' AND pl.peso_placa_gramas IS NOT NULL
+          AND pr.concluido_em >= ${inicio}::timestamptz
+          AND pr.concluido_em < ${fim}::timestamptz
       `,
       sql`
         SELECT COALESCE(SUM(gramas_desperdicadas), 0) AS total
         FROM producoes
         WHERE status = 'falha_placa'
+          AND concluido_em >= ${inicio}::timestamptz
+          AND concluido_em < ${fim}::timestamptz
       `,
-      sql`SELECT COALESCE(SUM(gramas), 0) AS total FROM falhas_peca`,
+      sql`
+        SELECT COALESCE(SUM(gramas), 0) AS total FROM falhas_peca
+        WHERE criado_em >= ${inicio}::timestamptz
+          AND criado_em < ${fim}::timestamptz
+      `,
       sql`
         SELECT COALESCE(SUM(gramas), 0) AS total FROM perdas_filamento_manual
+        WHERE criado_em >= ${inicio}::timestamptz
+          AND criado_em < ${fim}::timestamptz
       `,
       sql`
         SELECT
@@ -118,6 +159,8 @@ export async function GET() {
           FROM falhas_peca GROUP BY producao_id
         ) fp ON fp.producao_id = pr.id
         WHERE pr.status IN ('concluida', 'falha_placa')
+          AND pr.concluido_em >= ${inicio}::timestamptz
+          AND pr.concluido_em < ${fim}::timestamptz
       `,
     ]);
 
@@ -147,7 +190,8 @@ export async function GET() {
   const pecasComFalhaNum = Number(pecasComFalha);
   const gramasDesperdicadasTotal =
     gramasDesperdicadasPlaca + gramasDesperdicadasPeca + gramasDesperdicadasManual;
-  const gramasImpressasTotal = gramasImpressasCalculadas + gramasImpressasManual;
+  // Mensal: só o calculado do mês (o manual é histórico, ver acima).
+  const gramasImpressasTotal = gramasImpressasCalculadas;
   const gramasConsumidasTotal = gramasImpressasTotal + gramasDesperdicadasTotal;
   // Taxa de falha REAL da operação (2026-08-15, pedido do Guilherme): por
   // peso de filamento perdido, não por contagem de peças — uma peça grande
@@ -163,6 +207,7 @@ export async function GET() {
     pecasRodadasNum > 0 ? (pecasComFalhaNum / pecasRodadasNum) * 100 : 0;
 
   return NextResponse.json({
+    mes,
     gramasImpressas: gramasImpressasTotal,
     gramasImpressasCalculadas,
     gramasImpressasManual,
