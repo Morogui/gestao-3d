@@ -551,7 +551,7 @@ export default function ProducaoPage() {
   // producao") depois de ter passado brevemente pela aba Estoque — faz
   // mais sentido registrar aqui porque a perda normalmente é percebida
   // durante o trabalho na máquina, não na gestão de estoque. Desconta na
-  // hora do estoque daquela cor e soma no card "Total já desperdiçado"
+  // hora do estoque daquela cor e soma no card "Desperdiçado no mês"
   // acima. Depois de salvar, recarrega filamento + consumo pra refletir
   // os dois na tela.
   async function registrarPerdaFilamento(
@@ -1430,18 +1430,18 @@ async function corrigirTempo() {
       </div>
 
       <section>
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Consumo de filamento</h2>
+        <h2 className="mb-3 text-sm font-semibold text-gray-900">Consumo de filamento (mês atual)</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Card
-            label="Total já impresso"
+            label="Impresso no mês"
             value={consumo ? formatGramas(consumo.gramasImpressas) : "—"}
           />
           <Card
-            label="Total já desperdiçado"
+            label="Desperdiçado no mês"
             value={consumo ? formatGramas(consumo.gramasDesperdicadas) : "—"}
           />
           <Card
-            label="Total consumido (impresso + perda)"
+            label="Consumido no mês (impresso + perda)"
             value={
               consumo
                 ? formatGramas(consumo.gramasImpressas + consumo.gramasDesperdicadas)
@@ -1506,22 +1506,22 @@ async function corrigirTempo() {
       </section>
 
       <section>
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Índice de falhas</h2>
+        <h2 className="mb-3 text-sm font-semibold text-gray-900">Índice de falhas (mês atual)</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <Card
-            label="% Impresso (aproveitamento)"
+            label="% Impresso no mês (aproveitamento)"
             value={consumo ? `${consumo.percentualImpresso.toFixed(1)}%` : "—"}
           />
           <Card
-            label="Taxa de falha real (por peso)"
+            label="Taxa de falha do mês (por peso)"
             value={consumo ? `${consumo.percentualFalha.toFixed(1)}%` : "—"}
           />
           <Card
-            label="Peças com falha"
+            label="Peças com falha no mês"
             value={consumo ? String(consumo.pecasComFalha) : "—"}
           />
           <Card
-            label="Peças rodadas (total)"
+            label="Peças rodadas no mês"
             value={consumo ? String(consumo.pecasRodadas) : "—"}
           />
         </div>
