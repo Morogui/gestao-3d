@@ -21,6 +21,7 @@ type Dev = {
   placa_id: number | null;
   pecas_estoque: number;
   estoque_aplicado: number;
+  placas_estoque?: { placaId: number; pecas: number }[];
   reclamacao: string;
   reclamacao_numero: string | null;
   reembolso: number | string;
@@ -48,6 +49,9 @@ type Resposta = {
   };
 };
 type Placa = { id: number; nome: string; descontinuada?: boolean };
+// placa que volta ao estoque: porUnidade = pecas dessa placa em 1 unidade vendida (0 = lancada a mao)
+type LinhaPlaca = { placaId: number; nome: string; porUnidade: number; pecas: string };
+type ItemPedido = { titulo: string; sku: string; qtd: number; placas: { placaId: number; nome: string; porUnidade: number }[] };
 
 const PLAT: Record<string, string> = { ml: "Mercado Livre", shopee: "Shopee", tiktok: "TikTok Shop" };
 const ACAO: Record<string, string> = {
@@ -93,8 +97,6 @@ const VAZIO = {
   motivo: "Arrependimento",
   estado: "Perfeito (lacrado)",
   acao: "aguardando",
-  placa_id: "",
-  pecas_estoque: "0",
   reclamacao: "nenhuma",
   reclamacao_numero: "",
   reembolso: "0",
@@ -141,6 +143,10 @@ export default function DevolucoesPage() {
   const [aberto, setAberto] = useState(false);
   const [msg, setMsg] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const [linhas, setLinhas] = useState<LinhaPlaca[]>([]);
+  const [itensPedido, setItensPedido] = useState<ItemPedido[]>([]);
+  const [itemSel, setItemSel] = useState(0);
+  const [qtdVendida, setQtdVendida] = useState<number | null>(null);
 
   const carregar = useCallback(async () => {
     const r = await fetch(`/api/devolucoes?mes=${mes}`, { cache: "no-store" });
@@ -169,17 +175,43 @@ export default function DevolucoesPage() {
     const r = await fetch(`/api/devolucoes/pedido?numero=${encodeURIComponent(n)}`);
     const j = await r.json();
     if (!j.achou) return setMsg("Pedido não encontrado na base do 7x7. Preencha à mão.");
-    const it = (j.itens && j.itens[0]) || { titulo: "", sku: "", qtd: 1 };
+    const lista: ItemPedido[] = Array.isArray(j.itens) ? j.itens : [];
+    setItensPedido(lista);
+    setItemSel(0);
     setForm((f) => ({
       ...f,
       plataforma: j.plataforma || f.plataforma,
       conta: j.conta || f.conta,
-      produto: it.titulo || f.produto,
-      sku: it.sku || f.sku,
-      qtd: String(it.qtd || 1),
       valor_pedido: String(j.total || 0),
     }));
-    setMsg(`Pedido encontrado (${j.itens?.length || 0} item). Confira SKU e produto.`);
+    if (lista[0]) aplicarItem(lista[0]);
+    const semPlaca = lista.filter((x) => x.placas.length === 0).length;
+    setMsg(
+      `Pedido encontrado (${lista.length} item). ` +
+        (semPlaca ? "Algum item não tem placa vinculada: escolha a placa à mão." : "As placas saíram do SKU da venda; ajuste a quantidade se devolveu menos.")
+    );
+  }
+
+  // Preenche produto/SKU e as placas do item da venda. A quantidade devolvida
+  // comeca igual a vendida e pode ser reduzida (as pecas acompanham).
+  function aplicarItem(it: ItemPedido) {
+    setQtdVendida(it.qtd);
+    setForm((f) => ({ ...f, produto: it.titulo || f.produto, sku: it.sku || f.sku, qtd: String(it.qtd || 1) }));
+    setLinhas(
+      it.placas.map((p) => ({ placaId: p.placaId, nome: p.nome, porUnidade: p.porUnidade, pecas: String(p.porUnidade * (it.qtd || 1)) }))
+    );
+  }
+
+  function mudarQtd(v: string) {
+    set("qtd", v);
+    const q = Math.max(0, Math.round(Number(v) || 0));
+    setLinhas((ls) => ls.map((l) => (l.porUnidade > 0 ? { ...l, pecas: String(l.porUnidade * q) } : l)));
+  }
+
+  function adicionarPlaca(id: string) {
+    const p = placas.find((x) => String(x.id) === id);
+    if (!p || linhas.some((l) => l.placaId === p.id)) return;
+    setLinhas((ls) => [...ls, { placaId: p.id, nome: p.nome, porUnidade: 0, pecas: String(Math.max(1, Math.round(Number(form.qtd) || 1))) }]);
   }
 
   async function salvar() {
@@ -189,7 +221,10 @@ export default function DevolucoesPage() {
     const r = await fetch(url, {
       method: editId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({
+        ...form,
+        placas_estoque: linhas.map((l) => ({ placaId: l.placaId, pecas: Math.max(0, Math.round(Number(l.pecas) || 0)) })),
+      }),
     });
     setSalvando(false);
     if (!r.ok) {
@@ -198,6 +233,9 @@ export default function DevolucoesPage() {
     }
     setMsg(editId ? "Devolução atualizada." : "Devolução registrada.");
     setForm({ ...VAZIO, data_recebimento: hoje() });
+    setLinhas([]);
+    setItensPedido([]);
+    setQtdVendida(null);
     setEditId(null);
     setAberto(false);
     carregar();
@@ -217,8 +255,6 @@ export default function DevolucoesPage() {
       motivo: d.motivo || "Outro",
       estado: d.estado || "Perfeito (lacrado)",
       acao: d.acao,
-      placa_id: d.placa_id ? String(d.placa_id) : "",
-      pecas_estoque: String(d.pecas_estoque),
       reclamacao: d.reclamacao,
       reclamacao_numero: d.reclamacao_numero || "",
       reembolso: String(d.reembolso),
@@ -228,6 +264,21 @@ export default function DevolucoesPage() {
       valor_pedido: String(d.valor_pedido),
       observacao: d.observacao || "",
     });
+    setItensPedido([]);
+    setQtdVendida(null);
+    const antigas = Array.isArray(d.placas_estoque) && d.placas_estoque.length
+      ? d.placas_estoque
+      : d.placa_id && d.pecas_estoque > 0
+        ? [{ placaId: d.placa_id, pecas: d.pecas_estoque }]
+        : [];
+    setLinhas(
+      antigas.map((x) => ({
+        placaId: x.placaId,
+        nome: placas.find((p) => p.id === x.placaId)?.nome || `Placa ${x.placaId}`,
+        porUnidade: 0,
+        pecas: String(x.pecas),
+      }))
+    );
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -258,6 +309,9 @@ export default function DevolucoesPage() {
             onClick={() => {
               setEditId(null);
               setForm({ ...VAZIO, data_recebimento: hoje() });
+              setLinhas([]);
+              setItensPedido([]);
+              setQtdVendida(null);
               setAberto(!aberto);
             }}
           >
@@ -339,8 +393,8 @@ export default function DevolucoesPage() {
               <input style={campo} value={form.produto} onChange={(e) => set("produto", e.target.value)} />
             </div>
             <div>
-              <label style={rotulo}>Quantidade devolvida</label>
-              <input type="number" min={1} style={campo} value={form.qtd} onChange={(e) => set("qtd", e.target.value)} />
+              <label style={rotulo}>Quantidade devolvida{qtdVendida ? ` (venda: ${qtdVendida})` : ""}</label>
+              <input type="number" min={1} style={campo} value={form.qtd} onChange={(e) => mudarQtd(e.target.value)} />
             </div>
             <div>
               <label style={rotulo}>Motivo</label>
@@ -366,22 +420,66 @@ export default function DevolucoesPage() {
                 ))}
               </select>
             </div>
+            {itensPedido.length > 1 && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={rotulo}>Item do pedido que foi devolvido</label>
+                <select
+                  style={campo}
+                  value={itemSel}
+                  onChange={(e) => {
+                    const i = Number(e.target.value);
+                    setItemSel(i);
+                    aplicarItem(itensPedido[i]);
+                  }}
+                >
+                  {itensPedido.map((it, i) => (
+                    <option key={i} value={i}>{`${it.titulo} (x${it.qtd})`}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {form.acao === "volta_estoque" && (
-              <>
-                <div>
-                  <label style={rotulo}>Placa que volta ao estoque</label>
-                  <select style={campo} value={form.placa_id} onChange={(e) => set("placa_id", e.target.value)}>
-                    <option value="">Escolha a placa…</option>
-                    {placas.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nome}</option>
-                    ))}
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={rotulo}>
+                  Peças que voltam ao estoque (saem do SKU da venda; edite se voltou menos)
+                </label>
+                <div style={{ display: "grid", gap: 6 }}>
+                  {linhas.length === 0 && (
+                    <div style={{ opacity: 0.7, fontSize: 13 }}>
+                      Nenhuma placa ainda. Busque o pedido ou adicione a placa abaixo.
+                    </div>
+                  )}
+                  {linhas.map((l) => (
+                    <div key={l.placaId} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <div style={{ flex: 1 }}>{l.nome}</div>
+                      <input
+                        type="number"
+                        min={0}
+                        style={{ ...campo, width: 100 }}
+                        value={l.pecas}
+                        onChange={(e) =>
+                          setLinhas((ls) => ls.map((x) => (x.placaId === l.placaId ? { ...x, pecas: e.target.value } : x)))
+                        }
+                      />
+                      <button
+                        style={botao}
+                        onClick={() => setLinhas((ls) => ls.filter((x) => x.placaId !== l.placaId))}
+                        title="Tirar esta placa"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <select style={campo} value="" onChange={(e) => adicionarPlaca(e.target.value)}>
+                    <option value="">+ Adicionar outra placa…</option>
+                    {placas
+                      .filter((p) => !linhas.some((l) => l.placaId === p.id))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>{p.nome}</option>
+                      ))}
                   </select>
                 </div>
-                <div>
-                  <label style={rotulo}>Peças que voltam</label>
-                  <input type="number" min={0} style={campo} value={form.pecas_estoque} onChange={(e) => set("pecas_estoque", e.target.value)} />
-                </div>
-              </>
+              </div>
             )}
           </div>
 
@@ -437,6 +535,9 @@ export default function DevolucoesPage() {
               onClick={() => {
                 setAberto(false);
                 setEditId(null);
+                setLinhas([]);
+                setItensPedido([]);
+                setQtdVendida(null);
               }}
             >
               Cancelar
