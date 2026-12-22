@@ -7,6 +7,8 @@ import { sql } from "@/lib/db";
 // Volta ao estoque soma pecas em estoque_placas SEM descontar filamento
 // (o produto ja foi impresso), diferente de ajustarEstoque().
 
+export type PecaPlaca = { placaId: number; pecas: number };
+
 export type Devolucao = {
   id: number;
   criado_em: string;
@@ -24,6 +26,10 @@ export type Devolucao = {
   pecas_estoque: number;
   estoque_aplicado: number;
   estoque_placa_aplicada: number | null;
+  // 2026-12-22 (v2): varias placas por devolucao. A lista vem do SKU da venda
+  // (sku_placa) x quantidade devolvida, e pode ser editada na tela.
+  placas_estoque: PecaPlaca[];
+  estoque_aplicado_json: PecaPlaca[];
   reclamacao: string;
   reclamacao_numero: string | null;
   reembolso: number;
@@ -66,7 +72,22 @@ export async function garantirTabelaDevolucoes() {
       observacao TEXT
     )
   `;
+  await sql`ALTER TABLE devolucoes ADD COLUMN IF NOT EXISTS placas_estoque JSONB NOT NULL DEFAULT '[]'::jsonb`;
+  await sql`ALTER TABLE devolucoes ADD COLUMN IF NOT EXISTS estoque_aplicado_json JSONB NOT NULL DEFAULT '[]'::jsonb`;
   garantida = true;
+}
+
+// Limpa a lista vinda da tela: junta placas repetidas, descarta zero/invalido.
+export function limparPlacas(v: unknown): PecaPlaca[] {
+  if (!Array.isArray(v)) return [];
+  const m = new Map<number, number>();
+  for (const x of v as Record<string, unknown>[]) {
+    const id = Number(x?.placaId);
+    const q = Math.round(Number(x?.pecas));
+    if (!Number.isInteger(id) || id <= 0 || !Number.isFinite(q) || q <= 0) continue;
+    m.set(id, (m.get(id) ?? 0) + q);
+  }
+  return Array.from(m.entries()).map(([placaId, pecas]) => ({ placaId, pecas }));
 }
 
 async function moverEstoque(placaId: number, delta: number) {
@@ -90,16 +111,24 @@ export async function sincronizarEstoqueDevolucao(id: number) {
   const rows = (await sql`SELECT * FROM devolucoes WHERE id = ${id}`) as Devolucao[];
   const d = rows[0];
   if (!d) return;
-  const querPlaca = d.acao === "volta_estoque" && d.placa_id && d.pecas_estoque > 0 ? d.placa_id : null;
-  const querQtd = querPlaca ? d.pecas_estoque : 0;
-  const jaPlaca = d.estoque_placa_aplicada;
-  const jaQtd = d.estoque_aplicado;
-  if (jaPlaca === querPlaca && jaQtd === querQtd) return;
-  if (jaPlaca && jaQtd > 0) await moverEstoque(jaPlaca, -jaQtd);
-  if (querPlaca) await moverEstoque(querPlaca, querQtd);
+  const quer = d.acao === "volta_estoque" ? limparPlacas(d.placas_estoque) : [];
+  const ja = limparPlacas(d.estoque_aplicado_json);
+  const delta = new Map<number, number>();
+  for (const x of quer) delta.set(x.placaId, (delta.get(x.placaId) ?? 0) + x.pecas);
+  for (const x of ja) delta.set(x.placaId, (delta.get(x.placaId) ?? 0) - x.pecas);
+  let mexeu = false;
+  for (const [placaId, dl] of Array.from(delta.entries())) {
+    if (dl === 0) continue;
+    await moverEstoque(placaId, dl);
+    mexeu = true;
+  }
+  const total = quer.reduce((a, x) => a + x.pecas, 0);
+  const unica = quer.length === 1 ? quer[0].placaId : null;
+  if (!mexeu && JSON.stringify(quer) === JSON.stringify(ja)) return;
   await sql`
     UPDATE devolucoes
-    SET estoque_aplicado = ${querQtd}, estoque_placa_aplicada = ${querPlaca}
+    SET estoque_aplicado_json = ${JSON.stringify(quer)}::jsonb,
+        estoque_aplicado = ${total}, estoque_placa_aplicada = ${unica}
     WHERE id = ${id}
   `;
 }
