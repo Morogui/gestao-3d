@@ -850,6 +850,13 @@ export default function ProducaoPage() {
       )
       .filter((item) => {
         if (item.faltaEnvioFull > 0) return true;
+        // EXCEÇÃO 4 (2026-12-22): venda paga ainda não despachada
+        // (faltaDespacho > 0) nunca é bloqueada pelo filtro de filamento.
+        // Achado real: "Suporte Papel Toalha Verde - Base" tinha 4 pç
+        // pendentes e 1 em estoque, mas sumia da fila porque verde/dourado
+        // caem no balde "colorido" (0g) — critério nº-1 (backlog de
+        // despacho) perdia pro filtro de material.
+        if (item.faltaDespacho > 0) return true;
         if (item.estoqueProjetado <= 0 && vendeuUltimasDuasSemanas(item.demanda)) return true;
         // Mesma EXCEÇÃO 3 acima — a Mista é uma escolha de produção, não
         // uma sugestão automática por demanda/estoque, então também não
