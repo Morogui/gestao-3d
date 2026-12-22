@@ -6,6 +6,7 @@ import {
   RECLAMACOES,
   type Devolucao,
   garantirTabelaDevolucoes,
+  limparPlacas,
   num,
   sincronizarEstoqueDevolucao,
   texto,
@@ -115,17 +116,19 @@ export async function POST(req: NextRequest) {
   if (!ACOES.includes(acao)) return NextResponse.json({ error: "acao invalida" }, { status: 400 });
   if (!RECLAMACOES.includes(reclamacao)) return NextResponse.json({ error: "reclamacao invalida" }, { status: 400 });
   await garantirTabelaDevolucoes();
-  const placaId = Number(b.placa_id) || null;
+  const placas = limparPlacas(b.placas_estoque);
+  const placaId = placas[0]?.placaId ?? null;
+  const pecasTotal = placas.reduce((a, x) => a + x.pecas, 0);
   const rows = (await sql`
     INSERT INTO devolucoes (
       data_recebimento, plataforma, conta, pedido_id, sku, produto, qtd, motivo, estado,
-      acao, placa_id, pecas_estoque, reclamacao, reclamacao_numero,
+      acao, placa_id, pecas_estoque, placas_estoque, reclamacao, reclamacao_numero,
       reembolso, frete_devolucao, produto_perdido, ressarcimento, valor_pedido, observacao
     ) VALUES (
       ${texto(b.data_recebimento) ?? new Date().toISOString().slice(0, 10)}::date,
       ${plataforma}, ${texto(b.conta)}, ${texto(b.pedido_id)}, ${texto(b.sku)}, ${texto(b.produto)},
       ${Math.max(1, Math.round(Number(b.qtd) || 1))}, ${texto(b.motivo)}, ${texto(b.estado)},
-      ${acao}, ${placaId}, ${Math.max(0, Math.round(Number(b.pecas_estoque) || 0))},
+      ${acao}, ${placaId}, ${pecasTotal}, ${JSON.stringify(placas)}::jsonb,
       ${reclamacao}, ${texto(b.reclamacao_numero)},
       ${num(b.reembolso)}, ${num(b.frete_devolucao)}, ${num(b.produto_perdido)},
       ${num(b.ressarcimento)}, ${num(b.valor_pedido)}, ${texto(b.observacao)}
