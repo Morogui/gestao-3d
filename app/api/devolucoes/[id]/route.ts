@@ -5,6 +5,7 @@ import {
   PLATAFORMAS,
   RECLAMACOES,
   garantirTabelaDevolucoes,
+  limparPlacas,
   num,
   sincronizarEstoqueDevolucao,
   texto,
@@ -23,7 +24,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!ACOES.includes(acao)) return NextResponse.json({ error: "acao invalida" }, { status: 400 });
   if (!RECLAMACOES.includes(reclamacao)) return NextResponse.json({ error: "reclamacao invalida" }, { status: 400 });
   await garantirTabelaDevolucoes();
-  const placaId = Number(b.placa_id) || null;
+  const placas = limparPlacas(b.placas_estoque);
+  const placaId = placas[0]?.placaId ?? null;
+  const pecasTotal = placas.reduce((a, x) => a + x.pecas, 0);
   await sql`
     UPDATE devolucoes SET
       data_recebimento = ${texto(b.data_recebimento) ?? new Date().toISOString().slice(0, 10)}::date,
@@ -31,7 +34,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       sku = ${texto(b.sku)}, produto = ${texto(b.produto)},
       qtd = ${Math.max(1, Math.round(Number(b.qtd) || 1))},
       motivo = ${texto(b.motivo)}, estado = ${texto(b.estado)}, acao = ${acao},
-      placa_id = ${placaId}, pecas_estoque = ${Math.max(0, Math.round(Number(b.pecas_estoque) || 0))},
+      placa_id = ${placaId}, pecas_estoque = ${pecasTotal}, placas_estoque = ${JSON.stringify(placas)}::jsonb,
       reclamacao = ${reclamacao}, reclamacao_numero = ${texto(b.reclamacao_numero)},
       reembolso = ${num(b.reembolso)}, frete_devolucao = ${num(b.frete_devolucao)},
       produto_perdido = ${num(b.produto_perdido)}, ressarcimento = ${num(b.ressarcimento)},
