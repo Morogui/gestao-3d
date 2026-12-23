@@ -5,7 +5,7 @@ import { ensureRobosTables } from "@/lib/robos/schema";
 export const dynamic = "force-dynamic";
 
 // Fila de pedidos para o agente 12 (Precificador de Promoção). Protegida pela sessão (middleware).
-// GET   -> pedido aberto mais antigo (pendente/em_andamento) + últimos 10 pedidos.
+// GET   -> pedido aberto (pendente primeiro, depois em_andamento; o mais antigo de cada) + últimos 10 pedidos.
 // PATCH -> { id, status: 'em_andamento' | 'concluido', resumo? }
 export async function GET(request: NextRequest) {
   await ensureRobosTables();
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   const aberto = (await sql`
     SELECT * FROM robo_pedidos_agente
     WHERE agente = 'agente-12' AND status IN ('pendente', 'em_andamento')
-    ORDER BY id ASC LIMIT 1
+    ORDER BY (status = 'pendente') DESC, id ASC LIMIT 1
   `) as any[];
   const ultimos = await sql`
     SELECT * FROM robo_pedidos_agente WHERE agente = 'agente-12' ORDER BY id DESC LIMIT 10
