@@ -7,8 +7,16 @@ export const dynamic = "force-dynamic";
 // Fila de pedidos para o agente 12 (Precificador de Promoção). Protegida pela sessão (middleware).
 // GET   -> pedido aberto mais antigo (pendente/em_andamento) + últimos 10 pedidos.
 // PATCH -> { id, status: 'em_andamento' | 'concluido', resumo? }
-export async function GET() {
+export async function GET(request: NextRequest) {
   await ensureRobosTables();
+  // Sinal de vida: o laço do agente 12 chama GET ?hb=1 a cada 60 s.
+  await sql`CREATE TABLE IF NOT EXISTS robo_agente_heartbeat (agente TEXT PRIMARY KEY, ultimo_contato TIMESTAMPTZ NOT NULL)`;
+  if (new URL(request.url).searchParams.get("hb") === "1") {
+    await sql`INSERT INTO robo_agente_heartbeat (agente, ultimo_contato) VALUES ('agente-12', now())
+              ON CONFLICT (agente) DO UPDATE SET ultimo_contato = now()`;
+  }
+  const hb = (await sql`SELECT ultimo_contato FROM robo_agente_heartbeat WHERE agente = 'agente-12'`) as any[];
+  const ultimoContato = hb[0]?.ultimo_contato ?? null;
   const aberto = (await sql`
     SELECT * FROM robo_pedidos_agente
     WHERE agente = 'agente-12' AND status IN ('pendente', 'em_andamento')
@@ -17,7 +25,7 @@ export async function GET() {
   const ultimos = await sql`
     SELECT * FROM robo_pedidos_agente WHERE agente = 'agente-12' ORDER BY id DESC LIMIT 10
   `;
-  return NextResponse.json({ aberto: aberto[0] ?? null, ultimos });
+  return NextResponse.json({ aberto: aberto[0] ?? null, ultimos, ultimo_contato: ultimoContato });
 }
 
 export async function PATCH(request: NextRequest) {
