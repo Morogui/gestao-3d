@@ -1325,7 +1325,8 @@ async function corrigirTempo() {
     pecas: number,
     quantidadePlacas: number,
     salvarPadrao: boolean,
-    isA2L: boolean
+    isA2L: boolean,
+    tempoHoras: number
   ): Promise<string | null> {
     setCarregando((prev) => ({ ...prev, [machineId]: true }));
     try {
@@ -1338,11 +1339,28 @@ async function corrigirTempo() {
         const d = await res.json().catch(() => null);
         return (d && d.error) || "Erro ao alterar a placa.";
       }
+      if (tempoHoras > 0) {
+        const rt = await fetch(`/api/producoes/${id}/tempo`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tempoPorPlacaUsadaHoras: tempoHoras }),
+        });
+        if (!rt.ok) {
+          const d = await rt.json().catch(() => null);
+          await carregarRapido();
+          return (d && d.error) || "Placa alterada, mas não consegui salvar o tempo.";
+        }
+      }
       if (salvarPadrao) {
+        const corpo: Record<string, number> = isA2L ? { pecasPorPlacaA2l: pecas } : { pecasPorPlaca: pecas };
+        if (tempoHoras > 0) {
+          if (isA2L) corpo.tempoPlacaHorasA2l = tempoHoras;
+          else corpo.tempoPlacaHoras = tempoHoras;
+        }
         const rp = await fetch(`/api/placas/${placaId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isA2L ? { pecasPorPlacaA2l: pecas } : { pecasPorPlaca: pecas }),
+          body: JSON.stringify(corpo),
         });
         if (!rp.ok) {
           const d = await rp.json().catch(() => null);
@@ -1740,8 +1758,8 @@ async function corrigirTempo() {
               }
               onConcluir={(id) => concluirProducao(id, machine.id)}
               onCancelar={(id) => cancelarProducao(id, machine.id)}
-              onAlterarPlaca={(id, placaId, pecas, qtd, padrao, isA2L) =>
-                alterarPlaca(id, machine.id, placaId, pecas, qtd, padrao, isA2L)
+              onAlterarPlaca={(id, placaId, pecas, qtd, padrao, isA2L, tempoH) =>
+                alterarPlaca(id, machine.id, placaId, pecas, qtd, padrao, isA2L, tempoH)
               }
               onFalhaPlaca={(id, gramas) => falhaPlaca(id, machine.id, gramas)}
               onFalhaPeca={(id, desc, gramas, qtd) => falhaPeca(id, machine.id, desc, gramas, qtd)}
@@ -2530,7 +2548,7 @@ function PrinterCard({
   onIniciarParcial: (placaId: number, quantidadePlacas: number, pecas: number, gramas: number, horas: number, corFilamento?: string) => void;
   onConcluir: (id: number) => void;
   onCancelar: (id: number) => void;
-  onAlterarPlaca: (id: number, placaId: number, pecas: number, quantidadePlacas: number, salvarPadrao: boolean, isA2L: boolean) => Promise<string | null>;
+  onAlterarPlaca: (id: number, placaId: number, pecas: number, quantidadePlacas: number, salvarPadrao: boolean, isA2L: boolean, tempoHoras: number) => Promise<string | null>;
   onFalhaPlaca: (id: number, gramas: number) => void;
   onFalhaPeca: (id: number, pecaDescricao: string, gramas: number, quantidade: number) => void;
   onRenomear: (id: number, nome: string) => void;
@@ -2542,6 +2560,8 @@ function PrinterCard({
   const [alterQtd, setAlterQtd] = useState("");
   const [alterPadrao, setAlterPadrao] = useState(true);
   const [alterErro, setAlterErro] = useState<string | null>(null);
+  const [alterHoras, setAlterHoras] = useState("");
+  const [alterMin, setAlterMin] = useState("");
   const [showFalhaPlaca, setShowFalhaPlaca] = useState(false);
   const [showFalhaPeca, setShowFalhaPeca] = useState(false);
   const [gramasPlaca, setGramasPlaca] = useState("");
@@ -2834,6 +2854,12 @@ function PrinterCard({
               onClick={() => {
                 setAlterPecas(String(parcialProd ? pecasUsadaProd : pecasPorPlaca));
                 setAlterQtd(String(producao.quantidade_placas));
+                {
+                  const tBase = parcialProd && tempoUsadaProd > 0 ? tempoUsadaProd : tempoPlacaEf;
+                  const totMin = Math.round(tBase * 60);
+                  setAlterHoras(totMin > 0 ? String(Math.floor(totMin / 60)) : "");
+                  setAlterMin(totMin > 0 ? String(totMin % 60) : "");
+                }
                 setAlterErro(null);
                 setShowAlterarPlaca((v) => !v);
               }}
@@ -2895,6 +2921,31 @@ function PrinterCard({
                   />
                 </label>
               </div>
+              <div className="mt-1.5 flex items-end gap-1.5">
+                <label className="flex flex-1 flex-col text-[11px] text-gray-700">
+                  Tempo por placa (h)
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={alterHoras}
+                    onChange={(e) => setAlterHoras(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-gray-300 px-1.5 py-1 text-xs"
+                  />
+                </label>
+                <label className="flex flex-1 flex-col text-[11px] text-gray-700">
+                  (min)
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    step={1}
+                    value={alterMin}
+                    onChange={(e) => setAlterMin(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-gray-300 px-1.5 py-1 text-xs"
+                  />
+                </label>
+              </div>
               <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-700">
                 <input
                   type="checkbox"
@@ -2921,7 +2972,14 @@ function PrinterCard({
                       setAlterErro("Informe números inteiros maiores que 0.");
                       return;
                     }
-                    const erro = await onAlterarPlaca(producao.id, producao.placa_id, p, q, alterPadrao, ehA2LCard);
+                    const hh = Number(alterHoras || 0);
+                    const mm = Number(alterMin || 0);
+                    if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || mm < 0 || mm > 59) {
+                      setAlterErro("Tempo inválido (minutos de 0 a 59).");
+                      return;
+                    }
+                    const tempoH = hh + mm / 60;
+                    const erro = await onAlterarPlaca(producao.id, producao.placa_id, p, q, alterPadrao, ehA2LCard, tempoH);
                     if (erro) {
                       setAlterErro(erro);
                       return;
